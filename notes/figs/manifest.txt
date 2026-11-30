@@ -1,0 +1,47 @@
+[paths] column 2->3: 8 of 12 launch cells have a partner; levels crossed (max) 3
+[r_sweep] r=0.50: lam nonlocal 3.846, unlimited 4.3, clipped 4.27; leakage nonlocal 3.25e-04, unlimited 3.25e-04, clipped 3.25e-04
+[r_sweep] r=2.50: lam nonlocal 3.836, unlimited 25.2, clipped 16.14; leakage nonlocal 6.08e-05, unlimited 2.51e-02, clipped 1.95e-01
+[r_sweep] r=10.50: lam nonlocal 3.575, unlimited 448.9, clipped 16.14; leakage nonlocal 9.68e-06, unlimited 9.06e-01, clipped 7.79e-01
+[r_sweep] nonlocal lam range over r in [0.25,12]: 3.50-3.85
+[slope_map] along sigma: leakage 1.000e+00
+[slope_map] triads, limiter r <= 2: leakage 5.505e-01
+[slope_map] nonlocal: leakage 2.469e-03
+[weight_contrast] launch: 3.90 4.56 6.77 13.67 26.65
+[weight_contrast] harmonic: 3.90 4.04 3.95 3.89 3.70
+[weight_contrast] merged: 3.90 3.90 3.86 3.79 3.69
+[convergence] planar r=0.5: 1.734e-02 4.358e-03 1.091e-03 order 2.00
+[convergence] planar r=2.5: 3.464e-02 8.753e-03 2.194e-03 order 2.00
+[convergence] planar r=10.5: 1.589e-01 4.180e-02 1.058e-02 order 1.98
+[convergence] curved launch: 7.13e-02 4.31e-02 4.40e-02 4.40e-02 order -0.00
+[convergence] curved harmonic: 7.22e-02 4.48e-02 4.33e-02 4.38e-02 order -0.02
+[convergence] curved merged: 6.86e-02 2.00e-02 6.65e-03 1.91e-03 order 1.80
+[node_crossing] N=60: error at r=1 level 2.496e-02, N*error 1.50
+[node_crossing] N=120: error at r=1 level 1.575e-02, N*error 1.89
+[node_crossing] N=240: error at r=1 level 8.788e-03, N*error 2.11
+[node_crossing] error at crossing vs N: 30:2.914e-02 60:2.496e-02 100:1.807e-02 200:1.032e-02 400:5.503e-03
+[biharmonic] tB=1e-05: composite truncation (max) 6.23e-01 2.43e-01 1.57e-01 3.08e-01; solution L2 error 9.76e-02 1.94e-02 4.62e-03 1.14e-03 order 2.02; first-pass L2 2.32e-01 6.60e-02 1.74e-02 4.58e-03
+[biharmonic] tB=1e-03: composite truncation (max) 6.23e-01 2.43e-01 1.57e-01 3.08e-01; solution L2 error 1.87e-01 3.48e-02 7.95e-03 1.96e-03 order 2.02; first-pass L2 2.32e-01 6.60e-02 1.74e-02 4.58e-03
+[continuity] (a) two node densities cross: jump rejected 0.424, current 2.4e-07; entry (1, 6)
+[continuity] (b) the common density range: jump rejected 0.481, current 2.9e-07; entry (5, 5)
+[weak_sensitivity] surface, one_column=False: blended 0.34 1.35 0.85 0.04 0.01; unblended 0.336 1.35 3.36 67.3 6.73e+03
+[weak_sensitivity] surface, one_column=True: blended 0.21 0.69 0.81 0.78 0.78; unblended 0.214 0.691 1.63 31.3 3.13e+03
+[blend_rules] sigma: lam*dx^2 3.98; rms |L rho| dx^2 over all 515 theta=1 cells 5.534e-03; over the 18 theta=1 cells beside a weak one 8.143e-03 (100% of along-sigma there); median |L rho| dx^2 / density difference across the shared face 0.16; cells whose weaker face has < 10% of nominal exchange 0 of 960; zero rows 0; second pass: theta=1 cells with theta=1 level neighbours and zero first pass that have |L(L rho)| dx^4 > 1e-9: 0 of 0, largest 0.00e+00
+[blend_rules] built: lam*dx^2 4.42; rms |L rho| dx^2 over all 515 theta=1 cells 2.297e-03; over the 18 theta=1 cells beside a weak one 1.229e-02 (151% of along-sigma there); median |L rho| dx^2 / density difference across the shared face 0.96; cells whose weaker face has < 10% of nominal exchange 4 of 960; zero rows 0; second pass: theta=1 cells with theta=1 level neighbours and zero first pass that have |L(L rho)| dx^4 > 1e-9: 34 of 497, largest 1.53e-02
+[blend_rules] half: lam*dx^2 3.99; rms |L rho| dx^2 over all 515 theta=1 cells 1.234e-03; over the 18 theta=1 cells beside a weak one 6.602e-03 (81% of along-sigma there); median |L rho| dx^2 / density difference across the shared face 0.50; cells whose weaker face has < 10% of nominal exchange 4 of 960; zero rows 0; second pass: theta=1 cells with theta=1 level neighbours and zero first pass that have |L(L rho)| dx^4 > 1e-9: 34 of 497, largest 8.21e-03
+[blend_rules] max: lam*dx^2 3.99; rms |L rho| dx^2 over all 515 theta=1 cells 1.061e-16; over the 18 theta=1 cells beside a weak one 4.447e-17 (0% of along-sigma there); median |L rho| dx^2 / density difference across the shared face 0.00; cells whose weaker face has < 10% of nominal exchange 21 of 960; zero rows 1; second pass: theta=1 cells with theta=1 level neighbours and zero first pass that have |L(L rho)| dx^4 > 1e-9: 19 of 497, largest 6.29e-03
+[null_mode] r=1.00: nonlocal 2.09e-17, clipped triads 2.86e-17
+[null_mode] r=1.50: nonlocal 3.90e-03, clipped triads 1.91e-01
+[null_mode] r=2.00: nonlocal 2.65e-15, clipped triads 1.00e+00
+[null_mode] r=2.50: nonlocal 8.27e-05, clipped triads 1.00e+00
+[null_mode] r=5.00: nonlocal 1.12e-15, clipped triads 1.00e+00
+[null_mode] r=10.00: nonlocal 5.43e-16, clipped triads 1.00e+00
+[null_mode] r=10.50: nonlocal 8.92e-10, clipped triads 1.00e+00
+[outcrop] cells with zero exchange on every face they have: 4 of 480 (all in the two wall columns: 4)
+[outcrop] exchange fraction in connected cells: 0.552; alpha = 0.552
+[outcrop] planar isopycnals, r = S dx/dz = 2.88: 60 of 400 interior-column cells launch no path across one face; 40 have exactly zero exchange across one face
+[end_term] round-4 case (strong shallow beside weak deep, N=100): ends=half: lam*dx^2 19.571, ends=nocap: lam*dx^2 38.364, ends=overlap: lam*dx^2 2.071
+[end_term] shallow bottom half-cell 0.02180, receiving cell Hz[1,62] 0.001148, ratio 19.0
+[end_term] N=30: bottom cell exchange (fraction of level Laplacian), shallow column: capped 0.483 uncapped 0.760; deep column: capped 0.000 uncapped 0.000
+[end_term] N=60: bottom cell exchange (fraction of level Laplacian), shallow column: capped 0.540 uncapped 0.782; deep column: capped 0.000 uncapped 0.000
+[end_term] N=100: bottom cell exchange (fraction of level Laplacian), shallow column: capped 0.560 uncapped 0.787; deep column: capped 0.000 uncapped 0.000
+[end_term] N=200: bottom cell exchange (fraction of level Laplacian), shallow column: capped 0.575 uncapped 0.791; deep column: capped 0.000 uncapped 0.000

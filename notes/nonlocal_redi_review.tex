@@ -1,0 +1,2834 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,decorations.pathreplacing,calc,patterns}
+\usepackage{caption}
+\usepackage[hidelinks]{hyperref}
+
+\captionsetup{font=small,labelfont=bf}
+\setlength{\emergencystretch}{3em}
+\makeatletter
+\let\orig@startpbox\@startpbox
+\renewcommand{\@startpbox}[1]{\orig@startpbox{#1}\raggedright\hspace{0pt}\let\\\tabularnewline}
+\let\@@startpbox\@startpbox
+\makeatother
+\renewcommand{\topfraction}{0.9}
+\renewcommand{\bottomfraction}{0.8}
+\renewcommand{\textfraction}{0.08}
+\renewcommand{\floatpagefraction}{0.75}
+\setcounter{topnumber}{3}
+\setcounter{totalnumber}{4}
+
+% colours fixed by entity, as in the figures: current design blue,
+% legacy or rejected choice vermillion
+\definecolor{cur}{HTML}{0072B2}
+\definecolor{rej}{HTML}{D55E00}
+\definecolor{unl}{HTML}{009E73}
+\definecolor{sig}{HTML}{7F7F7F}
+\definecolor{alt}{HTML}{CC79A7}
+
+\newcommand{\ev}[1]{\textsf{\small[#1]}}
+\newcommand{\st}[1]{\textsc{#1}}
+\newcommand{\unres}[1]{\textbf{[UNRESOLVED: #1]}}
+\newcommand{\dx}{\Delta x}
+\newcommand{\dz}{\Delta z}
+\newcommand{\Hz}{H_z}
+\newcommand{\file}[1]{\texttt{#1}}
+\newcommand{\Lsig}{L_\sigma}
+
+\tikzset{
+  brace/.style={decorate,decoration={brace,amplitude=4pt}},
+  mbrace/.style={decorate,decoration={brace,mirror,amplitude=4pt}},
+  node/.style={circle,fill=black,inner sep=0pt,minimum size=4pt},
+  onode/.style={circle,draw=black,fill=white,inner sep=0pt,minimum size=4.5pt},
+  snode/.style={rectangle,fill=black,inner sep=0pt,minimum size=4pt},
+  osnode/.style={rectangle,draw=black,fill=white,inner sep=0pt,minimum size=4.5pt},
+}
+
+\title{The nonlocal neutral-diffusion stencil:\\
+a pedagogical review of the 2D prototype, its evidence,\\
+and four open decisions}
+\author{Review note compiled from the project record}
+\date{16 November 2026}
+
+\begin{document}
+\maketitle
+
+\noindent\textbf{Scope.} This note collects in one place the design of the
+nonlocal neutral (exact-Redi) stencil, the evidence for each of its parts,
+its known limits, and the four decisions now open. Everything here comes
+from the project record: Section 9 of \file{Isoneutral\_Redi.md} (the
+design record, cited as ``the record''), the lab notebook
+\file{TODO.md} in \file{Work/REDI\_NONLOCAL}, the prototype \file{proto2d/redi2d.py}, the gate suite
+\file{proto2d/test\_gates.py}, \file{notes/math\_supplement.md},
+\file{notes/figs/manifest.txt} and \file{notes/confer\_synthesis.md}. Every
+number is traced to a file and line in \file{notes/provenance.md}.
+
+\medskip
+\noindent\textbf{Evidence labels.} Each claim carries one label in square
+brackets: \ev{proof} (complete algebra); \ev{gate Gn} (a numerical test in
+\file{test\_gates.py} that passes, named); \ev{review round n} (an
+adversarial reviewer's search, adjudicated by reproducing it);
+\ev{argument} (reasoning the record finds sound, not tested); or
+\ev{untested}. In Section 9 the status words of the outside-model round are
+kept as they were recorded: \st{reproduced} (rerun by the lead with the
+prototype), \st{checked} (algebra verified by hand), \st{argument},
+\st{not checked}, \st{not reproduced}, \st{not built}.
+
+\medskip
+\noindent\textbf{Units.} Eigenvalues are of $-L$, in units of
+$\kappa/\dx^2$. ``Leakage'' is $\|LT\|_V/\|\Lsig T\|_V$ for a tracer
+$T=f(\rho)$, whose exact tendency is zero; $\Lsig$ is along-sigma
+diffusion with the same coefficient, and $\|\cdot\|_V$ the
+volume-weighted norm. A leakage of 1 means as bad as along-sigma diffusion.
+
+\tableofcontents
+
+%======================================================================
+\clearpage
+\section{Summary}
+{\small
+\textbf{The scheme in three sentences.} Each cell launches, across each
+U-face, one path to the depth in the adjacent column where its density is
+matched; the landing value is interpolated linearly between the two
+bracketing cell centres, and the operator is minus the gradient of one sum
+of weighted squared path residuals, so it is symmetric, dissipative and
+conservative by construction and has zero tendency for $T=a+b\rho$ on any
+grid. Because the landing point is searched for rather than frozen at the
+adjacent level pair (as in a switching triad), no slope limiter is needed:
+the largest eigenvalue stays between 2.94 and 3.85 for grid slope ratios
+$r=0.5$ to 20, where unlimited local triads reach 1633. All of it is
+established in a 2D $x$--$z$ Python prototype with a linear equation of
+state, fifteen gates and five adversarial review rounds; nothing has been
+run in 3D, in Fortran, or together with advection, and the prototype itself
+has no time stepping (the reviewer ran time-dependent tests of the operator
+alone).
+
+\smallskip
+\begin{center}
+\footnotesize
+\begin{tabular}{p{0.31\textwidth}p{0.31\textwidth}p{0.29\textwidth}}
+\toprule
+\textbf{Holds} (proof or gate) & \textbf{Limited} (stated, accepted) &
+\textbf{Open}\\
+\midrule
+Symmetric, negative semidefinite, conservative; the biharmonic cannot
+increase variance \ev{proof; G1}.
+& First order at the levels where a landing point falls on a node of a
+stretched grid; error $\to 2.34/N$ \ev{G14}.
+& Decisions 1--4 below.\\
+$T=a+b\rho$ has zero tendency, any grid, any slope \ev{proof; G3}.
+& The biharmonic composite is not pointwise consistent (16--62\%), though
+solutions converge at second order \ev{proof; G11}.
+& A discrete 3D cross term: the first attempt is discontinuous in density
+\ev{reproduced}.\\
+Eigenvalue independent of $r$ \ev{G2, G7}; leakage $6\times10^{-5}$
+against 0.195 for clipped triads at $r=2.5$ \ev{G5}.
+& The end term's receiving cap removes 34--43\% of the bottom row of $L$ on
+a sloping stretched grid \ev{G14}.
+& Whether an exactly neutral operator controls grid-scale noise once
+advection acts \ev{untested}.\\
+Second order on uniform grids; solutions converge at order 2.0
+\ev{G8, G11}. Continuous in density \ev{G13}.
+& Eigenvalue with the blend up to 8.07 \ev{review round 5}; leak at
+stratified/mixed faces; some cells have no exchange at all.
+& Nonlinear equation of state, land mask, time stepping, MPI, Fortran.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\smallskip
+\textbf{The four decisions} (Section 9; lead's recommendation in italics).
+\begin{enumerate}\itemsep0pt
+\item \emph{Along-sigma weight at a face between a stratified and a mixed
+cell.} Three rules all recover the level Laplacian for identical flat
+columns and differ only in the weight $s(1,0)=1,\ \tfrac12,\ 0$. \textit{Adopt
+the half-budget rule $1-(\theta_L^2+\theta_R^2)/2$ now (85\% that it beats
+the built rule; 55\% that it beats the max rule in a transport test).}
+\item \emph{Stratified cells with no neutral partner.} \textit{Keep zero
+flux and test it in step A (both outside models and the lead agree); any
+fallback is for the surface only.}
+\item \emph{Route to 3D.} \textit{Two independent 2D operators $L_x+L_y$,
+without a third square (75\%), against a 3D Python prototype of the full
+form first.}
+\item \emph{Order of work.} \textit{Run step A, a 2D test of advection plus
+this operator, before any 3D or Fortran work.}
+\end{enumerate}
+
+\textbf{Corrections to statements made to the PI earlier}
+(\file{confer\_synthesis.md}, Section 0).
+\begin{enumerate}\itemsep0pt
+\item The leak of the built blend is not ``5--20\% of along-sigma''. In the
+lead's mixed-layer case a stratified cell beside a mixed one receives 151\%
+of the pure along-sigma tendency (one face instead of two that partly
+cancel); it is roundoff in the other 497 stratified cells.
+\item The alternative rule $(1-\theta_L)(1-\theta_R)$ keeps stratified water
+exactly neutral only in the first pass. The production biharmonic still
+leaks there (19 cells instead of 34; largest $3.9\times10^{-3}$ instead of
+$1.5\times10^{-2}$).
+\item ``31 of 480 cells have no flux across a face'' understates it: those
+cells have an entirely zero row and are not damped at all. Zero rows also
+occur in the interior of a domain, not only at walls (7 cells at the core
+of a warm filament).
+\item The lead's proposed 3D third square annihilates only $a+b\rho$, not
+every $f(\rho)$, and is discontinuous in density.
+\end{enumerate}
+}
+
+%======================================================================
+\section{Why a nonlocal stencil}
+
+\subsection{Two different numbers: the slope $S$ and the grid slope ratio $r$}
+
+The September reassessment (record, Section 9.2) found that two numbers had
+been conflated. $S$ is the physical (geopotential) slope of an isopycnal.
+The exact Redi tensor and its small-slope (linear) form differ only for
+$S\gtrsim0.3$. The legacy limiter acts on a different number,
+\begin{equation}
+r=\frac{|\delta\rho_x|}{\delta\rho_z}=S\,\frac{\dx}{\dz},
+\label{eq:r}
+\end{equation}
+the number of cells an isopycnal crosses vertically per cell horizontally,
+and clips where $r>2$. Schematic S1 shows both. With $\dx/\dz\sim10$--100,
+$r=2$ is reached at $S=2\dz/\dx$, far below 0.3. On BJET ($\dx=700$\,m)
+the limiter caps the applied slope at $S\le0.089$ in each direction, so
+even with both directions at the cap $1-\alpha\le1.6\%$
+\ev{argument; record 9.1}. Exact Redi fixes large $S$; the limiter exists
+for large $r$, which exact Redi does not touch.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[x=1cm,y=1cm,font=\small]
+  \foreach \c in {0,1} {
+    \foreach \k in {0,...,7} {
+      \draw[sig!70] (3*\c,0.5*\k) rectangle (3*\c+3,0.5*\k+0.5);
+      \fill[black!70] (3*\c+1.5,0.5*\k+0.25) circle (1.2pt);
+    }
+  }
+  \node[below] at (1.5,-0.55) {column $A$};
+  \node[below] at (4.5,-0.55) {column $B$};
+  \draw[cur,very thick] (0,0) -- (6,3);
+  \node[cur,anchor=west] at (6.05,3.0) {isopycnal $\rho=\rho_a$};
+  \fill[cur] (1.5,0.75) circle (2.4pt);
+  \node[cur,anchor=east] at (1.42,0.95) {$a$};
+  \draw[cur,thick,fill=white] (4.5,2.25) circle (2.4pt);
+  \draw[dashed] (1.5,0.75) -- (6.55,0.75);
+  \draw[dashed] (4.5,2.25) -- (6.55,2.25);
+  \draw[<->,>=Stealth] (6.45,0.75) -- (6.45,2.25);
+  \node[anchor=west] at (6.5,1.5) {$S\,\dx=r\,\dz$};
+  \draw[mbrace] (1.5,-0.12) -- (4.5,-0.12) node[midway,below=4pt] {$\dx$};
+  \draw[brace] (-0.12,0) -- (-0.12,0.5) node[midway,left=4pt] {$\dz$};
+  \node[anchor=west,align=left,font=\small] at (9.2,1.5) {%
+    $S=$ geopotential slope (rise over run)\\[2pt]
+    $r=S\,\dx/\dz=$ levels crossed\\ \quad per column (here $r=3$)\\[2pt]
+    limiter clips at $r>2$,\\ \quad i.e.\ $S>2\dz/\dx$\\[2pt]
+    exact and linear Redi\\ \quad differ for $S\gtrsim0.3$};
+\end{tikzpicture}
+\caption{\textbf{Schematic S1: the slope $S$ and the grid slope ratio $r$.}
+Two adjacent sigma columns $A$ and $B$ of width $\dx$ and level thickness
+$\dz$ (drawn with $\dx/\dz=6$; in the model $\dx/\dz\sim10$--100). Dots
+are cell centres. The isopycnal through the cell centre $a$ rises
+$S\dx$ over one column, which is $r=S\dx/\dz$ levels (here $r=3$). The
+slope limiter of the legacy operator acts on $r$; the exact Redi tensor
+differs from the linear one only at large $S$.}
+\label{fig:S1}
+\end{figure}
+
+\subsection{The three jobs of the limiter}
+
+For a local triad stencil the limiter does three jobs (record 9.2)
+\ev{argument}:
+\begin{enumerate}
+\item[(a)] \emph{Stiffness.} The explicit time-step limit of the rotated
+biharmonic shrinks by about $(1+r)^4$ relative to the horizontal one:
+81 times at $r=2$, 14{,}641 times at $r=10$. This could be absorbed
+implicitly, as \file{STABILIZE} does, at the cost of an
+$O(\Delta t\,A_{kz})$ remainder that grows with it.
+\item[(b)] \emph{Representability.} A triad extrapolates the profile over
+$r\dz$ to find where the isopycnal lands, with error
+$\sim(r\dz)^2T_{zz}$. This is geometric; no tensor and no local stencil
+removes it.
+\item[(c)] \emph{Meaning of the coefficient.} The biharmonic coefficient
+$B\sim|u|\dx^3$ is sized for horizontal grid-scale noise; rotated toward
+the vertical it over-damps $\dz$-scale structure.
+\end{enumerate}
+
+\subsection{Locality is what fails}
+
+When the limiter clips, the diffusion surface lies between the isopycnal
+and the sigma surface, and the difference is diapycnal leakage. Over
+sloping topography with flat isopycnals, $r$ is essentially the grid's
+$rx1$, so the limiter clips wherever $rx1>2$, which is the problem rotated
+diffusion was introduced to fix. Local triads therefore choose between
+clipping leakage (limiter kept) and truncation leakage plus stiffness
+(limiter dropped). The record's conclusion is that locality fails, not the
+switching: triads, switching or not, are sound for $r\lesssim2$
+\ev{argument; record 9.2}. The three figures below are the prototype's
+measurement of this argument.
+
+Figure~\ref{fig:paths} draws the prototype's actual paths beside what a
+triad reaches. Figure~\ref{fig:rsweep} sweeps $r$: the nonlocal stencil's
+eigenvalue stays between 3.50 and 3.85 for $r$ from 0.25 to 12, while
+unlimited triads reach 448.9 at $r=10.5$ and the clipped triads sit at
+16.14; the nonlocal leakage at $r=10.5$ is $9.7\times10^{-6}$ against 0.78
+for clipped triads \ev{gates G2 (eigenvalue against $r$) and G5 (leakage),
+same configurations}. Figure~\ref{fig:slopemap} is the sloping-bottom case
+with flat isopycnals, the case the limiter handles worst: leakage 0.55 for
+clipped triads, $2.5\times10^{-3}$ for the nonlocal stencil \ev{gate G6}.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.92\textwidth]{figs/fig_paths.pdf}
+\caption{\textbf{Paths of the prototype, against a local triad.} Five
+sigma columns over a sloping bottom (depth $1+0.22\,i$, stretched levels,
+$N=12$), planar isopycnals of slope 0.33 (thin grey lines), cell centres
+as dots; $x$ in units of $\dx$, $z$ in units of the shallowest depth $H$.
+(a) Every path launched from column 2 into column 3, drawn from the launch
+cell centre to its landing point (filled circle); line width is
+proportional to the path weight $w_p$ (computed with $\alpha_p=1$). Eight of
+the 12 launch cells have a partner; the paths cross up to 3 levels. The
+crosses mark the four launch cells whose density lies outside column 3's
+range of cell-centre densities: under rule N1 (zero flux where there is no
+match) they launch no path. (b) A local triad from two launch cells: an
+along-sigma leg to the same level of the neighbour and the adjacent level
+pair there (thick vermillion); the dashed arrow shows how far the triad
+must extrapolate to reach the point where the isopycnal lands (open
+circle).}
+\label{fig:paths}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.95\textwidth]{figs/fig_r_sweep.pdf}
+\caption{\textbf{Stiffness and leakage against the grid slope ratio $r$.}
+Uniform grid, planar isopycnals of grid slope ratio $r=S\dx/\dz$, closed
+walls (configuration of gates G2 and G5). Blue: nonlocal stencil;
+vermillion: switching triads with the legacy limiter ($r$ clipped at 2);
+green dashed: switching triads without limiter. (a) Largest eigenvalue of
+$-L$ in units of $\kappa/\dx^2$: nonlocal 3.85 at $r=0.5$, 3.84 at 2.5,
+3.58 at 10.5; unlimited triads 4.3, 25.2, 448.9; clipped triads 4.27,
+16.14, 16.14. (b) Leakage $\|LT\|_V/\|\Lsig T\|_V$ for
+$T=\tanh((\rho-\rho_c)/(8\dz))$, whose exact tendency is zero. At
+$r=2.5$: nonlocal $6.1\times10^{-5}$, unlimited $2.5\times10^{-2}$, clipped
+0.195; at $r=10.5$: $9.7\times10^{-6}$, 0.906, 0.779. Integer $r$ is not
+sampled ($r=k+\frac14,\frac12,\frac34$); at integer $r$ every path lands
+on a node and the nonlocal leakage is roundoff, which is why the blue curve
+dips between samples.}
+\label{fig:rsweep}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.95\textwidth]{figs/fig_slope_map.pdf}
+\caption{\textbf{Where the spurious tendency sits over a sloping bottom.}
+Ten sigma columns over a bottom sloping from depth 1 to 2.8 ($N=64$, grid
+slope ratio up to 11.6), flat isopycnals $\rho=-z$ (thin horizontal
+lines), tracer $T=\tanh((z+0.5)/(8/64))$, a function of $\rho$ alone, so
+the exact tendency is zero (configuration of gate G6). Colour:
+$|LT|\,\dx^2$ on a log scale. Left: along-sigma diffusion (leakage 1 by
+definition). Middle: switching triads with the legacy limiter, leakage
+0.55. Right: nonlocal stencil, leakage $2.5\times10^{-3}$, confined to the
+curved part of the tracer profile.}
+\label{fig:slopemap}
+\end{figure}
+
+%======================================================================
+\section{The operator}
+
+\subsection{One path}
+
+Notation follows \file{math\_supplement.md}. Columns are indexed by $i$,
+levels by $k$ with $k=0$ at the bottom; $\Hz$ is a cell's thickness,
+$V=\dx\,\Hz$ its volume (2D), $z_r$ its centre depth. A path $p$ launches
+from cell $a=(A,k)$ across a U-face and lands in the adjacent column $B$
+between the bracketing cell centres $b_1$ (denser, lower) and $b_2$
+(lighter, upper) (Schematic S2):
+\begin{equation}
+c_1=\frac{\rho_a-\rho_{b_2}}{\rho_{b_1}-\rho_{b_2}},\quad c_2=1-c_1,\quad
+z_{\rm land}=c_1z_{b_1}+c_2z_{b_2},\quad
+S_p=\frac{z_{\rm land}-z_a}{\dx},
+\label{eq:path}
+\end{equation}
+\begin{equation}
+e_p=c_1T_{b_1}+c_2T_{b_2}-T_a .
+\label{eq:residual}
+\end{equation}
+The landing is linear in density between the bracketing cell centres, so
+$0\le c_1,c_2\le1$ always. There is one path per U-face, launch column and
+level. If the launch density lies outside the other column's range of
+cell-centre densities (lighter than its top cell centre, denser than its
+bottom one), the path is dropped, $w_p=0$. This is decision N1 of the
+record (``zero flux where there is no match''), chosen because it makes
+the zero-tendency property for $T=f(\rho)$ with linear $f$ exact.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[x=1.15cm,y=1.15cm,font=\small]
+  % column A
+  \draw[sig] (0,0.4) rectangle (3,1.0);
+  \draw[sig,fill=cur!10] (0,1.0) rectangle (3,2.0);
+  \draw[sig] (0,2.0) rectangle (3,2.8);
+  \draw[sig] (0,2.8) rectangle (3,3.6);
+  % column B
+  \draw[sig] (3,0.4) rectangle (6,1.4);
+  \draw[sig] (3,1.4) rectangle (6,2.6);
+  \draw[sig] (3,2.6) rectangle (6,3.8);
+  \draw[sig] (3,3.8) rectangle (6,4.4);
+  \node at (1.5,-0.05) {column $A$};
+  \node at (4.5,-0.05) {column $B$};
+  % isopycnal
+  \draw[cur,dashed] (0.3,1.108) -- (4.9,2.61);
+  \node[cur,anchor=north east] at (0.6,1.1) {$\rho=\rho_a$};
+  % nodes
+  \fill (1.5,0.7) circle (1.4pt);
+  \fill (1.5,2.4) circle (1.4pt);
+  \fill (1.5,3.2) circle (1.4pt);
+  \fill (4.5,0.9) circle (1.4pt);
+  \fill (4.5,4.1) circle (1.4pt);
+  \fill[cur] (1.5,1.5) circle (2.6pt) node[below right=1pt] {$a$};
+  \fill (4.5,2.0) circle (2.4pt);
+  \node[anchor=north west] at (4.0,1.95) {$b_1$};
+  \fill (4.5,3.2) circle (2.4pt);
+  \node[anchor=south west] at (4.0,3.25) {$b_2$};
+  % path
+  \draw[cur,very thick] (1.5,1.5) -- (4.5,2.48);
+  \draw[cur,thick,fill=white] (4.5,2.48) circle (2.6pt);
+  \node[cur,anchor=south east] at (4.4,2.6) {$z_{\rm land}$};
+  \node[cur,rotate=18,above] at (2.9,1.93) {slope $S_p$};
+  % braces for c1, c2
+  \draw[brace] (4.8,2.0) -- (4.8,2.48) node[midway,right=4pt]
+     {\footnotesize $c_2(z_{b_2}{-}z_{b_1})$};
+  \draw[brace] (4.8,2.48) -- (4.8,3.2) node[midway,right=4pt]
+     {\footnotesize $c_1(z_{b_2}{-}z_{b_1})$};
+  % flux scatter
+  \draw[rej,very thick,-Stealth] (-0.9,1.5) -- (1.3,1.5);
+  \node[rej,anchor=east] at (-0.9,1.5) {$+F_p$};
+  \draw[rej,very thick,-Stealth] (4.65,1.9) -- (6.7,1.2);
+  \node[rej,anchor=west] at (6.7,1.2) {$-c_1F_p$};
+  \draw[rej,very thick,-Stealth] (4.65,3.3) -- (6.7,3.9);
+  \node[rej,anchor=west] at (6.7,3.9) {$-c_2F_p$};
+  % dx brace
+  \draw[mbrace] (1.5,0.3) -- (4.5,0.3) node[midway,below=4pt] {$\dx$};
+\end{tikzpicture}
+\caption{\textbf{Schematic S2: one path and its flux scatter.} Launch cell
+$a=(A,k)$ (shaded) and the two cell centres $b_1$ (denser, lower) and $b_2$
+(lighter, upper) of column $B$ that bracket the launch density $\rho_a$.
+The landing point $z_{\rm land}=c_1z_{b_1}+c_2z_{b_2}$ lies on the
+isopycnal $\rho=\rho_a$ (dashed); it is a distance $c_2(z_{b_2}-z_{b_1})$
+above $b_1$ and $c_1(z_{b_2}-z_{b_1})$ below $b_2$. The path slope
+$S_p=(z_{\rm land}-z_a)/\dx$ is geopotential. The residual is
+$e_p=c_1T_{b_1}+c_2T_{b_2}-T_a$ and the path carries the flux
+$F_p=w_pe_p$: it is added to $a$ and removed from $b_1$ and $b_2$ in the
+proportions $c_1$, $c_2$ (the transposed interpolation; vermillion
+arrows). The scatter conserves tracer because $c_1+c_2=1$.}
+\label{fig:S2}
+\end{figure}
+
+\subsection{One functional, and what follows from it}
+
+The operator is defined as minus the gradient of a single quadratic
+functional. Write the residuals as $e=ET$, where $E$ is the
+(paths\,$\times$\,cells) matrix whose row $p$ holds $-1$ at $a$, $c_1$ at
+$b_1$ and $c_2$ at $b_2$. Then
+\begin{equation}
+\Phi(T)=\tfrac12\sum_pw_p\,e_p^2,\qquad
+Q=-\frac{\partial\Phi}{\partial T}=-E^{\mathsf T}WE,\qquad
+L=V^{-1}Q,
+\label{eq:functional}
+\end{equation}
+with $W=\operatorname{diag}(w_p)$, $w_p\ge0$. $Q$ is the integrated
+tendency, $L$ the rotated Laplacian, and the production operator is the
+biharmonic $-L(LT)$, the same $L$ applied twice on the same paths (decision
+N4). The consequences below are \ev{proof} (\file{math\_supplement.md}
+M1), and each is checked to roundoff by \ev{gate G1} (the loop flux form
+and the matrix form agree; symmetry; definiteness; conservation; the
+energy identity).
+\begin{itemize}
+\item $Q$ is symmetric and negative semidefinite:
+$T^{\mathsf T}QT=-\sum_pw_pe_p^2\le0$. So $L$ is self-adjoint and negative
+semidefinite in the inner product $\langle a,b\rangle_V=\sum Vab$.
+\item Constants are annihilated, since each row of $E$ sums to
+$c_1+c_2-1=0$; and $\mathbf 1^{\mathsf T}Q=0$, so $\sum V(LT)=0$: tracer is
+conserved.
+\item The biharmonic cannot increase variance:
+\begin{equation}
+\langle T,-L(LT)\rangle_V=-T^{\mathsf T}QV^{-1}QT=-\|LT\|_V^2\le0 .
+\label{eq:energy}
+\end{equation}
+This needs only the symmetry of $Q$. It is the reason the weight is one
+number per path and every rule is expressed through $w_p$ and $c$.
+\end{itemize}
+The record's standing rule follows: every design choice is expressed
+through $w_p$ and $c_{pj}$ only. A rule that edits fluxes after the fact (a
+limiter on $F_p$ that depends on $T$, a one-sided mask) breaks $Q=Q^{\mathsf
+T}$ and with it \eqref{eq:energy}.
+
+\paragraph{Exact null vector.} For $T=\rho$ every residual vanishes,
+$e_p(\rho)=c_1\rho_{b_1}+c_2\rho_{b_2}-\rho_a=0$, by the definition of $c_1$
+\ev{proof; gate G3: $\max|LT|\dx^2/\mathrm{range}(T)\le1.2\times10^{-15}$ in
+all five configurations}. So $L(a+b\rho)=0$ on any grid and at any slope.
+For a nonlinear $f$, $T=f(\rho)$ is not annihilated exactly: the residual
+is the linear-interpolation error of $f$ between $b_1$ and $b_2$, of order
+$c_1c_2(\delta\rho)^2f''$. That residual is what the leakage gates
+measure.
+
+\paragraph{Continuum limit.} For smooth $T$ a residual is
+$e_p=\pm\dx\,(T_x+ST_z)+O(\dx^2)+\tfrac12c_1c_2\dz_B^2T_{zz}+\dots$, and
+the two paths across one face (one launched from each side) each stand for
+about half the layer thickness, so
+\begin{equation}
+\Phi\to\tfrac12\int\kappa\,\alpha\,(T_x+ST_z)^2\,dx\,dz,\qquad
+\alpha=\frac1{1+S^2},
+\label{eq:continuum}
+\end{equation}
+which is the quadratic form of the exact 2D Redi tensor
+$K=\kappa\alpha\begin{pmatrix}1&S\\S&S^2\end{pmatrix}$
+\ev{argument; checked numerically by gates G8, G9, G12}. The factor
+$\alpha$ is put into $w_p$ explicitly, and $S$ is the geopotential slope of
+the path measured from depths, so there is no small-slope approximation and
+no unit ambiguity. The September findings that the slopes lacked a
+$\dz_w$ factor (units of 1/m) and used the sigma-relative slope cannot
+recur.
+
+\subsection{Relation to switching triads: the W-point moved}
+
+A switching triad's residual, multiplied by $\dx$, has the same form
+$c_1T_{b_1}+c_2T_{b_2}-T_a$, with the bracket frozen at the adjacent level
+pair of the neighbour column and $c_2=r$ (Schematic S3). For $r\le1$ the
+frozen bracket is the true bracket and the two operators coincide; for
+$r>1$ the triad extrapolates, with $c_2=r$ and $c_1=1-r<0$, so its weights
+grow like $r^2$ in the Laplacian and $r^4$ in the biharmonic. The nonlocal
+path re-brackets, so $0\le c_1,c_2\le1$ always. That is the whole difference
+\ev{proof for the stated case, \file{math\_supplement.md} M4}.
+
+The stated case matters, and its wording was corrected in review round 1:
+the two operators are identical only with $\alpha$ set to 1, constant
+$\kappa$, a uniform grid and uniform stratification, in interior rows.
+Under those conditions \ev{gate G4 (equality with unlimited switching
+triads)} measures a difference of $4\times10^{-16}$ at $r=0.3$, 0.7 and
+1.0, and 0.57 at $r=1.5$, where the triad extrapolates. Two consequences
+follow. There is no accuracy case for keeping triads at small $r$, so
+decision N2 (no local-triad fallback inside the operator) costs nothing
+there. And the legacy kernel's loop structure can be reused with a
+shifted W index. There is also no leakage advantage just above $r=1$,
+where the operators are continuous; the advantage reaches a factor 40 at
+$r=1.5$ and is not monotone in $r$ \ev{review rounds 1 and 2}.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[x=1cm,y=0.85cm,font=\small]
+  % ---------- panel (a): r = 0.6
+  \begin{scope}
+  \node at (1.6,5.3) {(a) $r=0.6$};
+  \foreach \y in {0,1,2,3,4} {
+    \fill (0,\y) circle (1.5pt); \fill (3.2,\y) circle (1.5pt); }
+  \node[left] at (-0.1,0) {$a$\quad level $k$};
+  \node[left] at (-0.1,1) {$k{+}1$};
+  \draw[sig,dashed] (-0.3,-0.18) -- (3.6,2.16);
+  \draw[rej,line width=3.2pt,opacity=0.55] (3.2,0) -- (3.2,1);
+  \draw[cur,line width=1.2pt] (3.2,0) -- (3.2,1);
+  \draw[cur,very thick] (0,0) -- (3.2,0.6);
+  \fill[cur] (0,0) circle (2.4pt);
+  \draw[cur,thick,fill=white] (3.2,0.6) circle (2.4pt);
+  \node[align=left,anchor=north west,font=\footnotesize] at (-0.4,-0.5)
+    {triad bracket $=$ path bracket\\ $c_2=r=0.6$, $c_1=0.4$\\
+     the two operators coincide};
+  \end{scope}
+  % ---------- panel (b): r = 2.5
+  \begin{scope}[xshift=6.25cm]
+  \node at (1.6,5.3) {(b) $r=2.5$};
+  \foreach \y in {0,1,2,3,4} {
+    \fill (0,\y) circle (1.5pt); \fill (3.2,\y) circle (1.5pt); }
+  \node[left] at (-0.1,0) {$a$\quad level $k$};
+  \node[left] at (-0.1,1) {$k{+}1$};
+  \node[left] at (-0.1,2) {$k{+}2$};
+  \node[left] at (-0.1,3) {$k{+}3$};
+  \draw[sig,dashed] (-0.2,-0.156) -- (3.6,2.81);
+  % triad: along-sigma leg, frozen bracket, extrapolation
+  \draw[rej,thick] (0,0) -- (3.2,0);
+  \draw[rej,line width=3.2pt] (3.2,0) -- (3.2,1);
+  \draw[rej] (3.05,0.5) -- (3.35,0.5);
+  \node[rej,anchor=east,font=\footnotesize] at (3.0,0.5) {W$_{k+1/2}$};
+  \draw[rej,thick,dashed,-Stealth] (3.55,1.0) -- (3.55,2.45);
+  \node[rej,anchor=west,align=left,font=\footnotesize] at (3.7,1.45)
+     {triad extrapolates:\\ $c_2=r=2.5$, $c_1=-1.5$};
+  % path
+  \draw[cur,line width=3.2pt] (3.2,2) -- (3.2,3);
+  \draw[cur] (3.05,2.5) -- (3.35,2.5);
+  \draw[cur,very thick] (0,0) -- (3.2,2.5);
+  \fill[cur] (0,0) circle (2.4pt);
+  \draw[cur,thick,fill=white] (3.2,2.5) circle (2.4pt);
+  \node[cur,anchor=west,align=left,font=\footnotesize] at (3.7,3.0)
+     {path re-brackets: W-point\\ moved to W$_{k+5/2}$, $c_1=c_2=\tfrac12$};
+  \end{scope}
+\end{tikzpicture}
+\caption{\textbf{Schematic S3: a switching triad and a path at $r\le1$ and
+$r>1$.} Uniform grid, two adjacent columns, cell centres as dots; the
+dashed grey line is the isopycnal through the launch cell $a$ at level $k$.
+(a) At $r=0.6$ the isopycnal lands between levels $k$ and $k+1$ of the
+neighbour; the triad's bracket (vermillion) and the path's (blue) are the
+same pair, with interpolation weights $c_1=1-r$, $c_2=r$, and the operators
+coincide (gate G4). (b) At $r=2.5$ the triad keeps the bracket frozen at
+the adjacent level pair $(k,k+1)$, whose vertical difference sits at the
+W-point W$_{k+1/2}$, and extrapolates to the landing height with
+$c_2=r=2.5$, $c_1=1-r=-1.5$. The path re-brackets between $k+2$ and $k+3$
+(the W-point has moved to W$_{k+5/2}$), with $0\le c_1,c_2\le1$.}
+\label{fig:S3}
+\end{figure}
+
+%======================================================================
+\section{The path weight, one factor at a time}
+
+The weight of a path, as it now stands (record 9.5), is
+\begin{equation}
+w_p=\frac{\kappa_p\,\alpha_p\,\gamma_p\,\omega_p}{\dx}.
+\label{eq:weight}
+\end{equation}
+$\omega_p$ is the thickness the path stands for, $\alpha_p$ the path metric,
+$\kappa_p$ the coefficient along the path and $\gamma_p$ a thickness
+correction. Every factor except $\alpha_p$ replaced something simpler that
+a gate rejected; Table~\ref{tab:weight} is the record's list. In this
+section the gates are named by number with their purpose:
+G7 (eigenvalue bounded against stratification contrast and on stretched
+grids), G9 (second-order convergence on curved isopycnals over a sloping
+stretched grid), G13 (no jump in $L$ as densities evolve), G12 (the
+coefficient enters linearly, locally and with the right size).
+
+\begin{table}[htbp]
+\centering
+\footnotesize
+\begin{tabular}{p{0.27\textwidth}p{0.40\textwidth}p{0.24\textwidth}}
+\toprule
+tried first & what failed & replaced by\\
+\midrule
+$\omega$ = launch-cell volume & eigenvalue grows with the stratification
+contrast between columns (3.9 to 26.7 at contrast 100) & harmonic class
+thickness\\
+$\omega$ = harmonic mean of the launch cell's class thickness in the two
+columns & G9: pointwise $O(1)$ truncation error in about 3\% of cells
+wherever layer thickness differs between columns; order 0 & merged-node
+trapezoid rule\\
+arithmetic instead of harmonic sublayer mean & eigenvalue grows with
+contrast (13.6 at 30, 26.7 at 100) & harmonic (also MOM6's choice; Shao et
+al.\ 2020, eq.\ 30)\\
+end term = half the outer half-cell for every matched end node & G13: jump
+of 0.25--0.48 when an end node enters or leaves the other column's range &
+the four-term minimum (Section 5)\\
+$\kappa$ at the launch level (N3 as accepted) & G13: jump at every density
+crossing & launch/landing mean (N3a)\\
+no $\gamma$ & identical flat columns give $h_q/\Hz$ times the level
+Laplacian: 3--18\% too strong in the top and bottom cells of a ROMS grid,
+eigenvalue 4.7 instead of 4 & $\gamma$\\
+$\gamma$ of the launch cell only & G13: jump at density crossings &
+launch/landing mean\\
+\bottomrule
+\end{tabular}
+\caption{\textbf{Each factor of the weight replaced something simpler that
+a gate rejected} (record, Section 9.5). Eigenvalues in units of
+$\kappa/\dx^2$; jumps are in one entry of $L\dx^2$. G9: convergence on
+curved isopycnals over a sloping stretched grid. G13: continuity of $L$ in
+density. N3 and N3a: the coefficient rule as first accepted and as amended.
+$h_q$: a cell's quadrature thickness (half the centre spacing on each side,
+the outer half-cell at the ends).}
+\label{tab:weight}
+\end{table}
+
+\subsection{$\omega_p$: the thickness the path stands for}
+
+\paragraph{What it is.} $\omega_p$ is the trapezoid rule on the merged node
+list of the column pair (Schematic S4a). Sort the cell-centre densities of
+both columns (those that have a match) into one list. Each consecutive pair
+of the list bounds a sublayer. In each column that sublayer has a thickness
+($h_L$ and $h_R$); its thickness for the pair is the harmonic mean
+\begin{equation}
+h^{(n)}=\frac{2h_L^{(n)}h_R^{(n)}}{h_L^{(n)}+h_R^{(n)}},
+\label{eq:harmonic}
+\end{equation}
+and a node gets half of each adjacent sublayer,
+$\omega=\tfrac12(h^{(n-1)}+h^{(n)})$. The two end nodes of the common
+density range get an extra end term (Section~5). The lab notebook records
+that this quadrature is exact for the interpolation hat functions.
+
+\paragraph{What was tried first, and why it failed.} The first weight was
+the launch-cell volume. Its eigenvalue grows with the contrast in
+stratification between neighbouring columns: in
+Figure~\ref{fig:weightcontrast} it rises from 3.90 to 26.65 at a contrast
+of 100 \ev{gate G7}. The second was the harmonic mean of the launch cell's
+class thickness in the two columns. Its eigenvalue is bounded (3.70--4.04
+in Figure~\ref{fig:weightcontrast}) and it passed G1--G8, the eight gates
+written before the first run; it failed G9 on G9's first run. Both of these
+weights fail G9 the same way: the pointwise error stalls at 4\% (order 0),
+the $L_2$ order is 0.66, in about 3\% of cells, wherever layer thickness
+differs between neighbouring columns (Figure~\ref{fig:convergence}b).
+Parallel curved isopycnals alone converge at order 2. The mechanism is
+drawn in Schematic S4b: each launch cell deposits its weight at one
+landing point, so where a landing interval receives 0 or 2 launch points
+the left and right couplings of that cell differ by $O(\dx)$, which
+multiplies a $1/\dx$ term.
+
+\paragraph{The rule that came out.} The merged-node trapezoid rule counts
+every sublayer once from each side. On G9's curved test its max-norm error
+is $6.9\times10^{-2}$, $2.0\times10^{-2}$, $6.7\times10^{-3}$,
+$1.9\times10^{-3}$, order 1.80, finest error 0.19\%; its eigenvalue stays
+between 3.69 and 3.90 for contrasts 1 to 100 \ev{gates G7, G9}. The order
+1.80, first read as ``between 1 and 2, fine'', was later traced to the
+first-order error at node crossings (Section~6.5).
+
+\paragraph{Why harmonic.} An arithmetic sublayer mean passed every gate of
+the time until review round 1 showed that G7's bound of 16 was loose
+enough to admit it (13.6 at contrast 30); G7 was then extended to contrast
+100 with the requirement that the eigenvalue vary by no more than a factor
+1.5 across contrasts. The harmonic mean is therefore not a free choice: it
+is what keeps the stiffness bounded when a thick layer faces a thin one,
+because it never lets a sublayer count for more than twice its thickness in
+the thinner column \ev{argument, \file{math\_supplement.md} M5; gate G7}.
+It is also MOM6's choice (Shao et al.\ 2020, eq.\ 30), whose authors note
+that it ``results in zero diffusive flux whenever one side of a subcell has
+a vanishing thickness''.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[x=0.82cm,y=1.55cm,font=\small]
+ \begin{scope}
+  \node at (3,5.45) {(a) merged node list};
+  \draw[thick] (0,0.6) -- (0,5.0);
+  \draw[thick] (6,0.6) -- (6,5.0);
+  \node at (0,0.25) {column $L$};
+  \node at (6,0.25) {column $R$};
+  % omega band of node L1
+  \fill[cur!18] (0,3.075) -- (6,3.067) -- (6,2.667) -- (0,2.85) -- cycle;
+  % isopycnal segments joining equal densities
+  \foreach \yl/\yr in {4.5/4.48, 4.05/4.0, 3.15/3.2, 3.0/2.933, 2.7/2.4,
+                       1.95/1.6, 1.5/1.2}
+     \draw[sig] (0,\yl) -- (6,\yr);
+  % own nodes of L (filled circles) and their landings in R (open circles)
+  \foreach \y in {4.5,3.0,1.5} \node[node] at (0,\y) {};
+  \foreach \y in {4.48,2.933,1.2} \node[onode] at (6,\y) {};
+  % own nodes of R (filled squares) and their landings in L (open squares)
+  \foreach \y in {4.0,3.2,2.4,1.6} \node[snode] at (6,\y) {};
+  \foreach \y in {4.05,3.15,2.7,1.95} \node[osnode] at (0,\y) {};
+  \node[snode,fill=sig] at (6,4.8) {};
+  \node[snode,fill=sig] at (6,0.8) {};
+  \node[sig,anchor=west,font=\footnotesize] at (6.15,4.85) {no match in $L$};
+  \node[sig,anchor=west,font=\footnotesize] at (6.15,0.75) {no match in $L$};
+  % sublayer numbers
+  \foreach \y/\n in {4.26/1, 3.6/2, 2.76/4, 2.16/5, 1.56/6}
+     \node[font=\footnotesize,fill=white,inner sep=1pt] at (3,\y) {$n{=}\n$};
+  \draw[sig] (3.6,3.07) -- (4.3,3.75);
+  \node[font=\footnotesize,anchor=south west,inner sep=1pt] at (4.25,3.72) {$n{=}3$};
+  % braces for sublayers 3 and 4
+  \draw[brace] (-0.12,3.0) -- (-0.12,3.15);
+  \draw[thin] (-0.24,3.075) -- (-0.7,3.45);
+  \node[anchor=east,font=\footnotesize] at (-0.7,3.45) {$h_L^{(3)}$};
+  \draw[brace] (-0.12,2.7) -- (-0.12,3.0);
+  \draw[thin] (-0.24,2.85) -- (-0.7,2.55);
+  \node[anchor=east,font=\footnotesize] at (-0.7,2.55) {$h_L^{(4)}$};
+  \draw[mbrace] (6.12,2.933) -- (6.12,3.2) node[midway,right=4pt,font=\footnotesize] {$h_R^{(3)}$};
+  \draw[mbrace] (6.12,2.4) -- (6.12,2.933) node[midway,right=4pt,font=\footnotesize] {$h_R^{(4)}$};
+  \node[cur,font=\footnotesize,fill=white,inner sep=1pt,anchor=west] at (0.15,2.5) {$\omega$ of this node (shaded)};
+ \end{scope}
+ \begin{scope}[xshift=9.2cm]
+  \node at (2.25,5.45) {(b) launch-only weights};
+  \draw[thick] (0,0.6) -- (0,5.0);
+  \draw[thick] (4.5,0.6) -- (4.5,5.0);
+  \node at (0,0.25) {launch column $A$};
+  \node at (4.5,0.25) {column $B$};
+  \foreach \ya/\yb in {4.0/4.06, 3.2/2.70, 2.4/2.20, 1.6/1.54}
+     {\draw[cur,-Stealth] (0,\ya) -- (4.42,\yb); \node[onode] at (4.5,\yb) {};}
+  \foreach \y in {4.0,3.2,2.4,1.6} \node[node,fill=cur] at (0,\y) {};
+  \foreach \y in {4.6,3.7,2.8,1.9,1.0} \node[snode] at (4.5,\y) {};
+  \node[font=\footnotesize,anchor=west] at (4.7,4.15) {1};
+  \node[rej,font=\footnotesize,anchor=west] at (4.7,3.25) {\textbf{0}};
+  \node[rej,font=\footnotesize,anchor=west] at (4.7,2.35) {\textbf{2}};
+  \node[font=\footnotesize,anchor=west] at (4.7,1.45) {1};
+  \node[font=\footnotesize,anchor=west,align=left] at (4.7,5.0)
+     {landings per\\ interval};
+ \end{scope}
+\end{tikzpicture}
+\caption{\textbf{Schematic S4: the merged node list, and why the rejected
+weights fail.} (a) Two adjacent columns drawn as vertical depth axes.
+Filled symbols are each column's own cell centres ($L$: circles; $R$:
+squares); open symbols are where the other column's centre densities land
+(linear in density between centres). Grey lines join points of equal
+density. Merged in density order, the points split the common density range
+into sublayers $n=1,\dots,6$; sublayer $n$ has thickness $h_L^{(n)}$ in $L$
+and $h_R^{(n)}$ in $R$, and counts for the pair with the harmonic mean
+$h^{(n)}=2h_L^{(n)}h_R^{(n)}/(h_L^{(n)}+h_R^{(n)})$. A node's weight is half
+of each adjacent sublayer: for the middle node of $L$,
+$\omega=\tfrac12(h^{(3)}+h^{(4)})$ (shaded band). The two grey squares of $R$
+lie outside $L$'s range of centre densities and have no match (rule N1).
+(b) The rejected weights belong to the launch cell alone: each launch cell
+of $A$ (filled circles) deposits its whole weight at one landing point in
+$B$ (open circles). When layer thickness differs between the columns, an
+interval between two centres of $B$ receives 0 or 2 landings (numbers at
+right), so the couplings of a cell to its left and right neighbours differ
+by $O(\dx)$; multiplied by a $1/\dx$ term this is the $O(1)$ pointwise
+error that gate G9 caught.}
+\label{fig:S4}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.52\textwidth]{figs/fig_weight_contrast.pdf}
+\caption{\textbf{Eigenvalue against the stratification contrast between
+columns, for three choices of $\omega$.} A thermocline whose thickness jumps
+by the given factor at mid-domain (configuration of gate G7; ten columns,
+$N=128$, $N=512$ at contrast 100). Largest eigenvalue of $-L$ in units of
+$\kappa/\dx^2$. Vermillion: $\omega$ = half the launch-cell thickness,
+rising from 3.90 to 26.65 at contrast 100. Green dashed: harmonic mean of
+the launch cell's class thickness in the two columns, bounded (3.70--4.04)
+but rejected by gate G9 (Figure~\ref{fig:convergence}b). Blue: harmonic
+sublayer mean on the merged node list, the current weight, 3.69--3.90.}
+\label{fig:weightcontrast}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.95\textwidth]{figs/fig_convergence.pdf}
+\caption{\textbf{Accuracy of one pass, $LT$, against the exact Redi
+operator.} Relative max-norm error of $LT$ in an interior band. (a) Planar
+isopycnals on a uniform grid with $\dx/\dz=4$, so the physical slope is
+$S=r/4$ (up to 2.6) and $\alpha$ is exercised; $T=\sin(k_xx+k_zz)$. Order
+2.00, 2.00, 1.98 on the finest pair at $r=0.5$, 2.5, 10.5 (gate G8; the
+dotted line has slope 2). (b) Curved isopycnals with $x$-varying
+stratification, a sloping bottom and a stretched grid, $N=4n_x$ (gate G9).
+The two rejected weights stall at $4.4\times10^{-2}$ (order $-0.00$ and
+$-0.02$); the merged-node weight converges at order 1.80, to
+$1.9\times10^{-3}$ at $N=512$.}
+\label{fig:convergence}
+\end{figure}
+
+\subsection{$\kappa_p$: the coefficient along the path}
+
+\paragraph{What it is.} The legacy code sets
+$\kappa^2=|u|\dx^3/12$, the hyperdiffusion of third-order upstream
+advection (\file{step3d\_uv2.F:595}, with $|v|$ and the grid spacing $dn_v$ at \file{:674}),
+per direction. Decision N3 kept this: each path takes the face value at its
+launch level; the coefficient stays $\dx$-based with $\alpha$ supplied by
+the path geometry; and $\kappa$ stays per direction because that is what
+makes the operator mimic upstream advection. The record notes that the
+resulting $\alpha^2$ loss of damping matters only for $S\gtrsim0.3$, the
+outcrop zone governed by N1 \ev{argument}.
+
+\paragraph{What failed.} With the launch-level value the operator jumps
+whenever two node densities cross: the two nodes exchange their quadrature
+weights but carry different $\kappa$. Review round 1 measured a jump of
+0.42 in a matrix entry for a tenfold $\kappa$ contrast, and G13 fails.
+Figure~\ref{fig:continuity}a shows it: the launch-level rule jumps by 0.424,
+the current rule by $2.4\times10^{-7}$ for a density change of
+$2\times10^{-7}$.
+
+\paragraph{The rule that came out (amendment N3a, accepted by the PI on
+2026-11-15).}
+\begin{equation}
+\kappa_p=\tfrac12\big(\kappa[f,k]+c_1\kappa[f,b_1]+c_2\kappa[f,b_2]\big),
+\label{eq:kappa}
+\end{equation}
+the mean of the face value at the launch level and the same face's value
+interpolated to the landing point. It is the face coefficient at the path's
+mid-depth to second order, costs nothing, and recovers the legacy
+coefficient as $r\to0$ \ev{argument}. With it a variable $\kappa$ converges
+at order 1.99, and $\kappa$ enters linearly and locally \ev{gate G12}.
+Gate G12 was itself added in answer to review round 1, which found that all
+ten gates of the time passed with $\kappa$ ignored in both constructions.
+
+\subsection{$\gamma_p$: the thickness correction}
+
+\paragraph{What it is.}
+$\gamma_p$ is the mean, at the launch cell and at the landing point
+(interpolated like $T$), of $\Hz/h_q$, where $h_q$ is a cell's quadrature
+thickness in its own column: half the centre spacing on each side, and the
+outer half-cell at the ends.
+
+\paragraph{Why it is needed.} The trapezoid rule stands on centre spacings,
+while the tendency divides by the cell volume. Without $\gamma$, identical
+flat columns give $h_q/\Hz$ times the level Laplacian: 3--18\% too strong
+in the top and bottom cells of a ROMS grid (stretching parameters
+$\theta_s=6$, $\theta_b=4$--6, $N=30$--100), with eigenvalue 4.7 instead
+of 4. This was found by a failed prediction. The lead predicted
+$h_q/\Hz-1=O(1/N^2)$ and set G7's threshold for ROMS-like grids at 4.2;
+the first run gave 4.70. In the interior the first-order terms from the two
+sides cancel; in the end cells they do not, and
+$h_q/\Hz-1=(\text{thickness ratio of the two end cells}-1)/4$; for
+$\theta_s=6$, $\theta_b=6$, $N=30$ the bottom pair has ratio 1.70. The
+threshold of 4.2 was not changed; the operator was \ev{gate G7}.
+
+\paragraph{The failure on the way.} $\gamma$ was first added as a factor of
+the launch cell only, and G13, written an hour earlier for $\kappa$, failed
+at once with a jump of 0.08: the same mechanism as the launch-level
+$\kappa$. The launch/landing mean fixed it.
+
+\paragraph{What it costs.} With $\gamma$, identical flat columns give the
+level Laplacian exactly on any vertical grid (G7: eigenvalue exactly 4.000
+on an even periodic domain; G12: closed form to roundoff on uniform,
+stretched and ROMS-like grids), and a thin cell between thick ones no
+longer stiffens flat columns (eigenvalue 4 at every thickness, where it
+was $1+1/\delta$). The side effect, found while adjudicating review round
+2: without $\gamma$ a field linear in $x$ and $z$ is annihilated exactly on
+planar isopycnals; with $\gamma$ the tendency is second-order small,
+$10^{-2}$ at $N=30$ and $1.2\times10^{-4}$ at $N=240$ for a unit gradient
+\ev{review round 2, reproduced}.
+
+\subsection{$\alpha_p$: the path metric}
+
+$\alpha_p=1/(1+S_p^2)$ with $S_p=(z_{\rm land}-z_a)/\dx$ from
+\eqref{eq:path}. The record calls it the path metric, and
+\eqref{eq:continuum} shows the role it plays: with it the functional
+reproduces the exact tensor. Gate G8
+exercises it with physical slopes up to 2.6 (Figure~\ref{fig:convergence}a).
+Because $S_p$ is computed from depths, the units error and the
+sigma-relative slope of the September kernel cannot recur.
+
+\subsection{The symmetry rule}
+
+The record states one rule for the weight: \emph{$\omega$ is the only factor
+that may belong to the launch node alone; $\kappa_p$, $\alpha_p$ and
+$\gamma_p$ must be symmetric in launch node and landing point, or the
+operator jumps when two node densities cross.} The reason (lab notebook):
+at a density tie the two nodes exchange their trapezoid weights, and their
+residuals are equal and opposite, so the functional is continuous only if
+every other factor is the same for both paths. Two factors broke this rule
+in turn ($\kappa$ at the launch level, $\gamma$ of the launch cell) and the
+same gate caught both. The blend factor of Section~7 was built to obey the
+rule from the start.
+
+%======================================================================
+\section{The end term}
+
+\subsection{What it is and what it must do}
+
+The trapezoid rule on the merged node list covers the common density range
+between the first and last merged nodes. The outer half-cell of the node at
+each end of that range is not covered. The end node is, at the light end,
+the top node of the column whose top is denser (ties: the left column), and
+at the dense end, the bottom node of the column whose bottom is lighter. It
+gets the extra weight (Schematic S5)
+\begin{equation}
+\omega_{\rm end}=\max\big(\min(h_{\rm out},\,d_o,\,d_{\rm in},\,h_{\rm rec}),\,0\big),
+\label{eq:end}
+\end{equation}
+\begin{itemize}\itemsep2pt
+\item $h_{\rm out}$: its own outer half-cell, what is missing from the
+quadrature;
+\item $d_o$: the other column's thickness beyond that density, to its
+surface or floor; this lets two end nodes of equal density swap roles
+without a jump;
+\item $d_{\rm in}$: the other column's thickness on the inner side of that
+density, up to its last cell centre; this makes the weight vanish
+continuously when the two columns stop overlapping;
+\item $h_{\rm rec}$: the quadrature thickness of the other column at the
+landing point; a thick end half-cell then cannot load one thin receiving
+cell, which is the stiffness bound.
+\end{itemize}
+Four properties are required at once: continuity in $\rho$; locality
+(the weight depends on $\rho$ only through the node's own landing
+bracket); a stiffness bound; and exactness for identical flat columns,
+where $h_{\rm out}=d_o=h_{\rm rec}$ and the level Laplacian is recovered.
+This is design reasoning, not a derivation: the end term is the one part of
+the weight not derived from the trapezoid rule. Each property is gated:
+continuity by G13 and G15, stiffness by G7, exactness by G7 and G12, and the
+term's cost by G14 \ev{gates G7, G12, G13, G14, G15}.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[x=0.8cm,y=1.25cm,font=\small]
+ \begin{scope}
+  \node at (3.3,5.1) {(a) the four lengths};
+  % column c (shallower, lighter bottom)
+  \fill[cur!15] (0,1.0) rectangle (2.5,1.6);
+  \draw[sig] (0,1.0) rectangle (2.5,2.2);
+  \draw[sig] (0,2.2) rectangle (2.5,3.3);
+  \draw[sig] (0,3.3) rectangle (2.5,4.3);
+  \draw[sig,dashed] (0,4.3) -- (0,4.7); \draw[sig,dashed] (2.5,4.3) -- (2.5,4.7);
+  \fill[pattern=north east lines,pattern color=sig] (0,0.75) rectangle (2.5,1.0);
+  \draw[thick] (0,1.0) -- (2.5,1.0);
+  \fill (1.25,2.75) circle (1.3pt); \fill (1.25,3.8) circle (1.3pt);
+  \fill[cur] (1.25,1.6) circle (2.4pt);
+  \node[anchor=north] at (1.25,0.7) {column $c$};
+  % column o (deeper)
+  \foreach \a/\b in {0/0.3, 0.3/0.65, 0.65/1.05, 1.05/1.5, 1.5/2.0,
+                     2.0/2.6, 2.6/3.3, 3.3/4.1}
+     \draw[sig] (4,\a) rectangle (6.5,\b);
+  \draw[sig,dashed] (4,4.1) -- (4,4.7); \draw[sig,dashed] (6.5,4.1) -- (6.5,4.7);
+  \fill[pattern=north east lines,pattern color=sig] (4,-0.25) rectangle (6.5,0);
+  \draw[thick] (4,0) -- (6.5,0);
+  \foreach \y in {0.15,0.475,0.85,1.275,1.75,2.3,2.95,3.7}
+     \fill (5.25,\y) circle (1.3pt);
+  \node[anchor=north] at (5.25,-0.3) {column $o$};
+  % h_rec strip around the landing point
+  \fill[rej!25] (4.0,0.886) rectangle (6.5,1.314);
+  % path
+  \draw[cur,very thick] (1.25,1.6) -- (5.25,1.1);
+  \draw[cur,thick,fill=white] (5.25,1.1) circle (2.4pt);
+  % braces
+  \draw[brace] (-0.12,1.0) -- (-0.12,1.6) node[midway,left=4pt] {$h_{\rm out}$};
+  \draw[brace] (3.85,0.886) -- (3.85,1.314);
+  \node[rej,anchor=east] at (3.7,1.1) {$h_{\rm rec}$};
+  \draw[mbrace] (6.65,0) -- (6.65,1.1) node[midway,right=4pt] {$d_o$};
+  \draw[-Stealth,thick] (7.6,1.1) -- (7.6,4.6);
+  \draw[dashed] (5.25,1.1) -- (7.7,1.1);
+  \node[anchor=west,align=left] at (7.7,3.0) {$d_{\rm in}$: up to\\ $o$'s top\\ cell centre};
+ \end{scope}
+ \begin{scope}[xshift=10.0cm]
+  \node at (2.3,5.1) {(b) review round 4};
+  \fill[cur!15] (0,1.0) rectangle (1.8,2.9);
+  \draw[sig] (0,1.0) rectangle (1.8,3.8);
+  \draw[thick] (0,1.0) -- (1.8,1.0);
+  \fill[cur] (0.9,2.9) circle (2.2pt);
+  \draw[brace] (-0.12,1.0) -- (-0.12,2.9) node[midway,left=4pt,align=right]
+     {$h_{\rm out}$\\ $0.0218$};
+  \foreach \y in {1.5,1.6,1.7,1.8,1.9,2.0,2.1,2.2,2.3,2.4}
+     \draw[sig] (3.0,\y) -- (4.6,\y);
+  \draw[sig] (3.0,1.4) -- (3.0,2.5); \draw[sig] (4.6,1.4) -- (4.6,2.5);
+  \fill[rej] (3.0,1.9) rectangle (4.6,2.0);
+  \draw[rej,thin] (1.8,1.0) -- (3.0,1.9);
+  \draw[rej,thin] (1.8,2.9) -- (3.0,2.0);
+  \node[anchor=west,align=left,font=\footnotesize] at (2.6,0.75)
+     {receiving cell\\ $\Hz=0.00115$};
+  \draw[font=\footnotesize] (3.8,1.95) -- (4.1,1.0);
+  \node[anchor=west,align=left,font=\footnotesize] at (2.3,3.3)
+     {v3: $\lambda_{\max}\dx^2/\kappa=38.4$\\ v4: $2.07$};
+ \end{scope}
+\end{tikzpicture}
+\caption{\textbf{Schematic S5: the end term.} (a) The dense end of the
+common density range. Column $c$ has the lighter bottom, so its bottom
+node (blue) is the end node; its outer half-cell $h_{\rm out}$ (shaded) is
+not covered by the trapezoid rule. Its density lands in column $o$ at the
+open circle. $d_o$ is $o$'s thickness beyond that density (here down to its
+floor); $d_{\rm in}$ is $o$'s thickness on the inner side, up to $o$'s top
+cell centre (off the drawing); $h_{\rm rec}$ (vermillion strip) is $o$'s
+quadrature thickness at the landing point. The end node gets
+$\min(h_{\rm out},d_o,d_{\rm in},h_{\rm rec})$; in this drawing $h_{\rm rec}$
+binds. (b) The failure found in review round 4, before $h_{\rm rec}$
+existed: a strongly stratified shallow column beside a weakly stratified
+deep one (ROMS grid, depth ratio 1.49, $N=100$). The shallow column's bottom
+half-cell (0.0218) lands on one cell of thickness 0.00115 in the deep
+column (ratio 19.0), and its whole weight is put on that cell. With the
+three-term form (v3) the largest eigenvalue is 38.4 $\kappa/\dx^2$; with the
+receiving cap (v4) it is 2.07.}
+\label{fig:S5}
+\end{figure}
+
+\subsection{It was wrong three times}
+
+Table~\ref{tab:endhistory} is the history. Each version satisfied the
+property the lead was thinking about and broke one he was not
+(record 9.6). Every failure was found by the external reviewer (codex,
+the same model in all five rounds), and each was reproduced in a new gate
+case before anything was changed.
+
+\begin{table}[htbp]
+\centering
+\footnotesize
+\begin{tabular}{p{0.05\textwidth}p{0.19\textwidth}p{0.19\textwidth}p{0.10\textwidth}p{0.31\textwidth}}
+\toprule
+version & what it was & property it broke & found by & the number\\
+\midrule
+v1 & $\tfrac12h_{\rm out}$ for every matched end node & continuity: jump
+when an end node enters or leaves the other column's range & review round
+1 & jump 0.25--0.48 in $L\dx^2$ (Figure~\ref{fig:continuity}b: 0.481)\\
+v2 & $\min(h_{\rm out},d_o,D_c)$, $D_c$ the total common thickness of the
+pair & locality, hence continuity and conditioning: a remote weak layer
+moved the weight of a well-stratified end node & review round 3 & jump of
+1.8 to 6.8 in $L\dx^2$; sensitivity growing like 1/step
+($1.4\times10^5$ times the blend step at a step of $10^{-12}$)\\
+v3 & $\min(h_{\rm out},d_o,d_{\rm in})$ & the stiffness bound: a thick
+half-cell loaded one thin receiving cell & review round 4 &
+$\lambda_{\max}\dx^2/\kappa=38.4$ (32.9 with the blend) where v2 gave 1.04;
+sensitivity constant 28--97\\
+v4 & $\min(h_{\rm out},d_o,d_{\rm in},h_{\rm rec})$ & none found (review
+round 5) & current & 2.07 in the round-4 case; largest diagonal 2.07 (was
+37.4) and largest sensitivity constant 4.3 in 9600 cases (was 97) on the
+reviewer's scans\\
+\bottomrule
+\end{tabular}
+\caption{\textbf{History of the end term} (record 9.5--9.6 and lab
+notebook). $D_c$: the total common thickness of the column pair, a sum
+over all its sublayers. Sensitivity constants are the sensitivity of $L$
+to density times the blend's critical density step. v2 was the fix of v1,
+v3 the fix of v2, v4 the fix of v3.}
+\label{tab:endhistory}
+\end{table}
+
+The second and third failures are linked. $D_c$ had been introduced only
+to make the end weight vanish when two columns stop overlapping. Round 3
+showed that it was not local: when weak layers at the same density in both
+columns became exactly neutral, their open-interval thickness went to zero,
+$D_c$ lost a finite amount, and a well-stratified end node far from the
+weak layers inherited the jump. The fix replaced $D_c$ by $d_{\rm in}$,
+which depends on density only through the end node's own landing bracket.
+Round 4 then showed that $D_c$ had also been the only thing bounding the end
+weight by the receiving side, ``by accident, as well as the one I had given
+it'' (record). In the lab notebook's words: ``I removed a term without
+knowing everything it did.''
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.95\textwidth]{figs/fig_continuity.pdf}
+\caption{\textbf{One matrix entry of $L\dx^2$ as one node density passes
+through an event} (gate G13 configurations). Two columns, $\dx=10$;
+horizontal axis: density offset of one node of the right-hand column.
+(a) $N=4$, depth 4, densities $(6,4,2,0)$ and $(7,5,4+\epsilon,-1)$,
+$\kappa$ ten times larger at one level; at $\epsilon=0$ two node densities
+cross. Vermillion: $\kappa$ at the launch level (N3 as first accepted),
+which jumps by 0.424; blue: the current launch/landing mean (N3a), which
+changes by $2.4\times10^{-7}$ across $\pm10^{-7}$. (b) $N=3$, depth 3,
+densities $(3,2,1)$ and $(5,4,3+\epsilon)$; at $\epsilon=0$ the common
+density range of the two columns shrinks to nothing. Vermillion: the
+half-cell end term (v1), which jumps by 0.481; blue: the current four-term
+minimum, $2.9\times10^{-7}$, which goes continuously to zero.}
+\label{fig:continuity}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.95\textwidth]{figs/fig_end_term.pdf}
+\caption{\textbf{What the receiving cap buys and what it costs.} (a) The
+review-round-4 case: two periodic ROMS columns (depth ratio 1.49, $N=100$,
+$\theta_s=7$, $\theta_b=0.01$), a strongly stratified shallow column beside
+a weakly stratified deep one. Largest eigenvalue of $-L$ in units of
+$\kappa/\dx^2$ for three forms of the end term: half-cell (v1) 19.6; no
+receiving cap (v3) 38.4; four-term minimum (v4) 2.07. Dotted line: 4.
+(b) The cost, in the smooth fully stratified case of review round 5: two
+sloping ROMS columns (depth ratio 1.49), planar isopycnals of slope 0.05.
+Exchange of the shallow column's bottom cell with its neighbour, as a
+fraction of the level-Laplacian value $\kappa\Hz/\dx$: without the cap 0.760,
+0.782, 0.787, 0.791 at $N=30$, 60, 100, 200; with it 0.483, 0.540, 0.560,
+0.575. The deep column's bottom cell has no partner in this case and
+exchanges nothing under either form.}
+\label{fig:endterm}
+\end{figure}
+
+\subsection{What is a fix and what is an accepted cost}
+
+The changes v1$\to$v2$\to$v3$\to$v4 were fixes: each removed a defect
+found by a reviewer and reproduced in a gate (continuity, then locality,
+then the stiffness bound). The current form v4 passed review round 5 with
+no first-rank defect: no findings on continuity (360 cases, perturbations
+down to $10^{-13}$), on locality (179{,}825 perturbations away from a
+path's own launch and landing neighbourhood changed its weight by exactly
+0), on exactness (440 cases) or on structure \ev{review round 5}.
+
+The receiving cap has a cost, and the record accepts it as a limit rather
+than claiming a fix. Where an end cell lands among thinner cells of its
+neighbour (sloping bottom, stretched grid, tilted isopycnals), the cap
+removes part of that end cell's exchange. In the reviewer's smooth, fully
+stratified case the bottom row of $L$ changes by 43\%, 37\%, 34\% at $N=30$,
+60, 100 relative to the uncapped form, and the fraction of the outer
+half-cell term retained tends to 0.48. Measured directly
+(Figure~\ref{fig:endterm}b), the bottom cell's exchange with its neighbour
+is 0.48, 0.54, 0.56, 0.58 of the level-Laplacian value with the cap against
+0.76, 0.78, 0.79, 0.79 without it at $N=30$, 60, 100, 200: the cap removes
+36\%, 31\%, 29\%, 27\% of that exchange. (The record's summary figure,
+``keeps about 55 to 65\%'', was inferred from the row change and is
+superseded by these numbers.) There is no effect on a uniform
+grid, with untilted isopycnals, or on the top row in that case. This is
+pinned in G14 with thresholds written after the numbers were seen
+\ev{gate G14; review round 5}. Note also in Figure~\ref{fig:endterm}b
+that even without the cap the bottom cell has only about 0.78 of the
+level-Laplacian exchange, and that the deep column's bottom cell, which is
+denser than anything in the shallow column, exchanges nothing under either
+form: that is Decision 2's problem, not the cap's.
+
+The uncapped form is not a correct reference either: it lumps the whole
+half-cell onto the landing point, which is what made the eigenvalue 38.
+The complete treatment would give the neighbour's cells whose density lies
+in the end cell's outer half-cell their own paths onto it. That means
+treating the end cell as homogeneous and giving up the exact $\rho$ null
+vector there, which is the choice N1 and MOM6 both decline. In a bottom
+boundary layer the blend of Section~7 supplies along-sigma exchange in any
+case \ev{argument}.
+
+A gate gap closed in round 5: an end term with twice the receiving cap
+passed G7, G12, G13 and G15 together and gave 6.93 for two equal columns
+whose densities are offset by 20 levels. That case is now in G7, where the
+correct term gives 4.45 \ev{review round 5; gate G7}.
+
+In the outside-model round, codex advised leaving the reviewed end cap
+alone for the step-A experiments: its row reduction is a real cost, but
+comparison with the uncapped operator does not establish the correct
+boundary operator, and an explicit boundary reference should be chosen
+first. Gemini's account of the cap matched the lead's (each term answers
+one requirement, and the reduced exchange is the price of the zero-flux
+rule) \st{argument}; its specific numbers were \st{not reproduced}: in the
+$N=30$ case the lead finds the receiving thickness to be 0.32 of the end
+half-cell, with two of the neighbour's cell centres inside the strip.
+
+%======================================================================
+\section{What the gates establish}
+
+The gate suite \file{test\_gates.py} holds fifteen gates, G1--G15; each
+gate's comment block states what it tests, why it was added, and the
+thresholds fixed before its first run. Table~\ref{tab:gates} lists them.
+This section goes through what they establish, property by property. All
+numbers are for the current weight.
+
+\subsection{Structure}
+Gate G1 (structure) compares the plain-loop flux form, written as Fortran
+would be, with the matrix form of the functional, and finds agreement to
+roundoff, including configurations where every node is an exact density
+tie. $VL$ is symmetric to roundoff and negative semidefinite; constants are
+annihilated; tracer is conserved; and $T^{\mathsf T}V(-L^2)T=-\|LT\|^2$
+\ev{proof; gate G1}. Review round 2 checked the same properties in 192
+configurations and found no fault.
+
+\subsection{Exactness}
+$T=a+b\rho$ has zero tendency to roundoff on every grid tried
+($\le1.2\times10^{-15}$ in all five configurations of gate G3) \ev{proof;
+gate G3}.
+
+\subsection{Stiffness}
+\paragraph{Why the eigenvalue does not grow with $r$} \ev{argument,
+\file{math\_supplement.md} M5; gates G2, G7}. The largest eigenvalue of $-L$
+is of the order of twice the largest diagonal entry of $-L$ (a row-sum
+estimate: each square couples at most three cells with coefficients of
+size at most 1). The diagonal of cell $a$ collects its own launches,
+$\sum_pw_p/V_a$, and the landings on it, $\sum_pc^2w_p/V_a$. Launch weights
+add up to about $\kappa\Hz/\dx$ per face by construction of the
+quadrature. Landing weights are bounded because the harmonic mean never
+lets a sublayer count for more than twice its thickness in the thinner
+column, and, for end cells, because of the receiving cap. Neither bound
+involves $r$. For identical flat columns the operator is the level
+Laplacian, whose largest eigenvalue is $4\kappa/\dx^2$ on an even periodic
+domain.
+
+\paragraph{What was measured.} $\lambda_{\max}\dx^2/\kappa$ is 3.85 to 2.94
+for $r=0.5$ to 20 (unlimited switching triads: 4.3 to 1633) \ev{gate G2};
+3.69--3.90 for a stratification contrast of 1--100; exactly 4.000 for
+identical flat columns on any vertical grid on an even periodic domain
+(less with walls or odd periods: 2, 3, 3.73); and 3.69--3.73 for tilted
+isopycnals on ROMS-like stretched grids \ev{gate G7}. In review round 2 the
+largest of 1000 random ROMS cases was 3.73, against the row-sum estimate
+4.05. G7 now also holds the round-4 case (2.07) and a random search of 240
+ROMS grids and profiles (largest 3.85; 5.73 with the blend of Section~7).
+The reviewer's own searches in round 5, about 62{,}000 search and
+optimisation steps, reached 4.99 without the blend and 8.07 with it, inside
+the stated bounds of 6 and 8.4 but larger than the lead's own searches had
+found \ev{review round 5}. For the time-step limit the record says to take
+5 and 8.1, not 4. \texttt{STABILIZE} is not needed for stiffness in 2D.
+The explicit time-step limit itself was not run; only the eigenvalue was.
+
+\subsection{Leakage}
+For $T=f(\rho)$ with nonlinear $f$, single pass, as $\|LT\|_V/\|\Lsig
+T\|_V$ \ev{gates G5, G6}: at $r=2.5$, $6\times10^{-5}$ against 0.195 for
+clipped triads; at $r=10.5$, $1\times10^{-5}$ against 0.78 (unlimited
+triads 0.91); over a sloping bottom with grid slope ratio up to 11.6,
+$2.5\times10^{-3}$ against 0.55. At $r$ just above 1 there is no advantage
+(the operators are continuous at $r=1$); it reaches a factor 40 at
+$r=1.5$. For the biharmonic composite \ev{gate G10}: $2\times10^{-5}$ against
+0.20 at $r=2.5$, $2\times10^{-6}$ against 0.74 at $r=10.5$, and
+$3.3\times10^{-3}$ against 0.63 on the sloping bottom. Leakage is a ratio
+against along-sigma diffusion, a relative measure; review round 1 showed a
+case where it is uninformative (an aliased tracer whose sigma tendency is
+zero), so the absolute measure $\|LT\|\dx^2/\|T'\|$ is now printed beside
+it (at $r=2.5$: $3.6\times10^{-6}$ against $1.2\times10^{-2}$ for clipped
+triads).
+
+\subsection{Accuracy, and the first-order limit at node crossings}
+
+\paragraph{What holds.} One pass is second order against the exact Redi
+operator $\nabla\cdot(\kappa\alpha[[1,S],[S,S^2]]\nabla T)$ on a uniform
+vertical grid: order 2.00, 2.00, 1.98 at $r=0.5$, 2.5, 10.5 with planar
+isopycnals and $S$ up to 2.6 \ev{gate G8}; variable $\kappa$, order 1.99
+\ev{gate G12}. Linear interpolation is enough: because the functional
+squares the residual, the interpolation error enters as a vertical
+fourth-derivative term, not as a spurious vertical Laplacian
+\ev{argument; gate G8}.
+
+\paragraph{The correction (review round 2).} The lead had written ``second
+order on smooth stretched grids''. That was false. On a stretched grid the
+first pass is first order at the levels where the landing point falls on a
+node (integer local $r=S\dx/\Hz$), and second order elsewhere
+\ev{review round 2; gate G14}. The mechanism (\file{math\_supplement.md}
+M6, an argument checked numerically by G8 and G14): expand the residuals of
+the two paths across one face, one launched from each side,
+\begin{equation}
+e_{LR}=+\dx\,DT+q_{LR},\qquad e_{RL}=-\dx\,DT+q_{RL},\qquad
+D=\partial_x+S\partial_z,\qquad q=\tfrac12c_1c_2\dz^2T_{zz},
+\label{eq:m6}
+\end{equation}
+where $q$ is the linear-interpolation error. In $\Phi$ the squares give
+$\dx^2(DT)^2$ (the Redi form), $q^2$ (a vertical fourth-derivative term of
+size $\dz^4/\dx^2$, harmless), and the cross terms
+$+\dx\,DT\,q_{LR}-\dx\,DT\,q_{RL}$. On a uniform grid with planar
+isopycnals the two landing fractions are complementary ($f$ and $1-f$), so
+$c_1c_2$ is the same for both paths and the cross terms cancel. On a
+smoothly stretched grid the two fractions differ by $O(h)$ and the cross
+terms cancel to $O(h)$ relative, so the operator is still second order,
+except where the landing point is within $O(h)$ of a node. There $c_1c_2$
+behaves like $|\delta|$ (a kink), the two paths sit on opposite sides of
+the kink, and the difference of their $c_1c_2$ is of order one times the
+distance, not small relative to it (Schematic S6). The cross term then
+leaves a first-order error, at those levels only.
+
+\paragraph{Its size.} On a ROMS-like stretching ($\theta_s=6$,
+$\theta_b=2$) with planar isopycnals of slope 1 and $T=z^2$, the error of
+$LT$ at an $r=1$ crossing is 2.9\%, 2.5\%, 1.8\%, 1.0\% at $N=30$, 60, 100,
+200, and 5.9\%, 4.8\%, 3.5\%, 2.0\% at an $r=2$ crossing. $N$ times the
+error tends to the reviewer's analytic value
+$z_{ss}/(2z_s)=2.34$, half the fractional change of layer thickness per
+level (Figure~\ref{fig:nodecrossing}). In the quarter-column below the
+crossing the error is 0.02\% at $N=240$ and falls at order 1.99; the
+volume-weighted error falls at order 1.44, which is what a first-order error
+on $O(1)$ levels out of $N$ gives. G9's order of 1.80 was this, not noise.
+The error sits in terms with vertical curvature of $T$ ($T=xz$, $z^2$);
+$T=x^2$ is unaffected, there is no spurious drift, and the leakage for
+$T=(x-z)^2=f(\rho)$ converges faster (order rising from 1.1 to 1.8 between
+$N=30$ and 240).
+
+\paragraph{Why it is accepted.} It does not reach solutions: G11's grid has
+such crossings and its solution error converges at order 2.0, as do the
+reviewer's time-dependent tests on ROMS grids. No remedy is planned; it
+would need higher-order interpolation, and the error is a few per cent of a
+numerically sized coefficient on a thin set of levels. Switching triads
+should have the same kink where the slope changes sign, since they are the
+same operator for $r\le1$; that is \ev{inferred, not tested}.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[x=1.15cm,y=3.4cm,font=\small]
+ % ---- (a) uniform grid
+ \begin{scope}
+  \node at (0,1.0) {(a) uniform grid};
+  \draw[-Stealth] (-2.4,0) -- (2.6,0) node[right] {$\delta$};
+  \draw[-Stealth] (0,-0.03) -- (0,0.8) node[right] {$c_1c_2$};
+  \draw[very thick,cur,domain=-2:0,samples=40] plot (\x,{(-\x/2)*(1+\x/2)});
+  \draw[very thick,cur,domain=0:2,samples=40] plot (\x,{(\x/2)*(1-\x/2)});
+  \node[below] at (0,-0.02) {node};
+  \node[below] at (-2,-0.02) {node}; \node[below] at (2,-0.02) {node};
+  \fill[rej] (0.5,0.1875) circle (2.2pt);
+  \fill[unl] (-0.5,0.1875) circle (2.2pt);
+  \draw[densely dotted] (-0.5,0.1875) -- (0.5,0.1875);
+  \node[rej,anchor=south west,font=\footnotesize] at (0.55,0.2) {$L\!\to\!R$};
+  \node[unl,anchor=south east,font=\footnotesize] at (-0.55,0.2) {$R\!\to\!L$};
+  \node[font=\footnotesize,align=left,anchor=west] at (0.9,0.55) {mirror positions:\\ equal $c_1c_2$,\\ cross terms cancel};
+ \end{scope}
+ % ---- (b) stretched grid
+ \begin{scope}[xshift=6.9cm]
+  \node at (0.5,1.0) {(b) stretched grid, near a node};
+  \draw[-Stealth] (-1.9,0) -- (3.0,0) node[right] {$\delta$};
+  \draw[-Stealth] (0,-0.03) -- (0,0.8) node[right] {$c_1c_2$};
+  \draw[very thick,cur,domain=-1.6:0,samples=40] plot (\x,{(-\x/1.6)*(1+\x/1.6)});
+  \draw[very thick,cur,domain=0:2.4,samples=40] plot (\x,{(\x/2.4)*(1-\x/2.4)});
+  \node[below] at (0,-0.02) {node};
+  \draw[mbrace] (-1.6,-0.17) -- (0,-0.17) node[midway,below=3pt,font=\footnotesize] {$h_-$};
+  \draw[mbrace] (0,-0.17) -- (2.4,-0.17) node[midway,below=3pt,font=\footnotesize] {$h_+$};
+  \fill[rej] (0.35,0.1245) circle (2.2pt);
+  \fill[unl] (-0.12,0.0694) circle (2.2pt);
+  \node[rej,anchor=west,font=\footnotesize] at (0.55,0.33) {$L\!\to\!R$};\draw[rej,thin] (0.55,0.31) -- (0.37,0.14);
+  \node[unl,anchor=east,font=\footnotesize] at (-0.25,0.33) {$R\!\to\!L$};\draw[unl,thin] (-0.25,0.31) -- (-0.13,0.09);
+  \node[font=\footnotesize,align=left,anchor=west] at (0.9,0.55)
+     {landings straddle the kink:\\ $c_1c_2\approx|\delta|/h_\pm$ differs at\\
+      order one times the distance};
+ \end{scope}
+\end{tikzpicture}
+\caption{\textbf{Schematic S6: the node-crossing kink.} The interpolation
+variance $c_1c_2$ of a landing point, against its signed distance $\delta$
+from the nearest node of the receiving column; within a bracket of
+thickness $h$, $c_1c_2=t(1-t)$ with $t=|\delta|/h$, which has a kink
+($c_1c_2\approx|\delta|/h$) at the node. The cross terms of
+equation~\eqref{eq:m6} cancel when the two paths across one face (green:
+launched from the right column; vermillion: from the left) have equal
+$c_1c_2$. (a) Uniform grid, planar isopycnals: the two landings are mirror
+images and their $c_1c_2$ agree exactly. (b) Stretched grid, landing point
+within $O(h)$ of a node: the two landings sit on opposite sides of the kink
+and their $c_1c_2$ differ by order one times the distance, so the cross
+term leaves a first-order error at that level. Positions in (b) are
+illustrative.}
+\label{fig:S6}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.95\textwidth]{figs/fig_node_crossing.pdf}
+\caption{\textbf{First order where the landing point falls on a node} (gate
+G14 configuration). ROMS-like stretching ($\theta_s=6$, $\theta_b=2$,
+$h_c/h=0.1$), eleven columns, planar isopycnals of slope 1, $\dx$ equal to
+the cell thickness at mid-depth so the local grid slope ratio
+$r=S\dx/\Hz$ is 1 there; $T=z^2$, exact $LT=1$. (a) Error of $LT$ in the
+middle column against the local $r$ of each level, for $N=60$, 120, 240:
+second-order decay between crossings, spikes at integer $r$ that shrink
+only like $1/N$. (b) The error at the $r=1$ level against $N$:
+$2.9\times10^{-2}$, $2.5\times10^{-2}$, $1.8\times10^{-2}$,
+$1.0\times10^{-2}$, $5.5\times10^{-3}$ at $N=30$, 60, 100, 200, 400,
+approaching the reviewer's analytic leading term $z_{ss}/(2z_sN)=2.34/N$
+(dotted); $N$ times the error is 1.50, 1.89, 2.11 at $N=60$, 120, 240.}
+\label{fig:nodecrossing}
+\end{figure}
+
+\subsection{The biharmonic: pointwise inconsistent, yet solutions converge}
+
+\paragraph{The defect.} The production operator is the composite $-L(LT)$.
+Its first-pass truncation error is $O(h^2)$ but varies at the grid scale,
+because the quadrature stands on centre spacings and merged nodes while the
+tendency divides by cell volumes; the second pass multiplies it by
+$1/h^2$. On the curved test the pointwise error of $-L(LT)$ stays at
+16--62\% under refinement \ev{gate G11, report line}. The reviewer's exact
+example (round 1): interface jitter of $\dx^3/8$ gives a biharmonic
+tendency of $\pm0.5$ where the exact one is zero. Local switching triads in
+symmetric form show the same defect, about twice as large, in a case where
+every grid slope ratio is below 1 (second-pass error 0.07, 0.06, 0.07, 0.13
+against 0.036, 0.031, 0.040, 0.060 for the merged nonlocal operator); the
+launch-volume weight is far worse. So this is a property of applying a
+rotated Laplacian twice when layer thickness varies in $x$, inherited from
+the legacy design and smaller in the new stencil.
+
+\paragraph{The bound} \ev{proof, \file{math\_supplement.md} M7; checked by
+gate G11; checked line by line in review round 2}. Let $L$ be the exact
+operator, $L_h$ the discrete one, $T$ smooth, and $f=T+t_BL^2T$. Solve
+$(I+t_BL_h^2)u=f$. Define $e=u-T$, the first-pass truncation error
+$\varepsilon_1=L_hT-LT$, and the truncation error of $L_h$ applied to the
+smooth field $LT$, $\varrho=L_h(LT)-L(LT)$. Then
+\begin{align}
+L_hL_hT-LLT&=L_h\varepsilon_1+\varrho,\\
+e+t_BL_h^2e&=-t_BL_h\varepsilon_1-t_B\varrho .
+\label{eq:m7err}
+\end{align}
+Take the $V$ inner product with $e$ and use the symmetry
+$\langle L_ha,b\rangle_V=\langle a,L_hb\rangle_V$ to move one $L_h$ off
+$\varepsilon_1$ and onto $e$:
+\begin{align}
+\|e\|^2+t_B\|L_he\|^2&=-t_B\langle\varepsilon_1,L_he\rangle-t_B\langle\varrho,e\rangle\nonumber\\
+&\le t_B\|L_he\|^2+\tfrac{t_B}{4}\|\varepsilon_1\|^2+t_B\|\varrho\|\,\|e\| .
+\end{align}
+So $\|e\|^2-t_B\|\varrho\|\,\|e\|-\tfrac{t_B}{4}\|\varepsilon_1\|^2\le0$,
+and solving the quadratic,
+\begin{equation}
+\|e\|_V\le t_B\|\varrho\|_V+\tfrac{\sqrt{t_B}}{2}\|\varepsilon_1\|_V .
+\label{eq:m7}
+\end{equation}
+Both terms on the right are single-pass truncation errors of smooth fields,
+and both converge. The composite truncation error contains
+$L_h\varepsilon_1$, which does not converge pointwise; the proof never
+needs it, because symmetry moves that $L_h$ onto $e$. An operator that is
+not symmetric, such as the legacy kernel (September findings 4 and 5), has
+no such bound. (In \file{math\_supplement.md} the second truncation error
+is called $r$; it is renamed $\varrho$ here to avoid a clash with the grid
+slope ratio.)
+
+\paragraph{What was measured.} Solution errors converge at order 2.0 in
+$L_2$ and in max norm, for a general tracer and for $T=F(\rho)$, at
+$t_B=10^{-5}$ and $10^{-3}$ (Figure~\ref{fig:biharmonic}) \ev{gate G11}.
+The bound is loose: 4.5 times the actual error at $t_B=10^{-5}$ and 224
+times at $t_B=10^{-3}$; and the reviewer adds that convergence needs the
+first pass to be consistent, which symmetry alone does not give
+\ev{review round 2}. The reviewer's time-dependent tests (exact matrix
+exponentials on ROMS grids, density switched between steps) also converge;
+for example $1.3\times10^{-2}$, $3.4\times10^{-3}$, $1.5\times10^{-3}$,
+$8.5\times10^{-4}$ at $N=30$, 60, 90, 100. Decision N4 (keep the rotated
+part biharmonic) stands. The record calls this the strongest argument so
+far for the requirement that symmetry be built in.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.66\textwidth]{figs/fig_biharmonic.pdf}
+\caption{\textbf{The composite does not converge pointwise; solutions do}
+(gate G11 configuration). Periodic domain, depth $1+0.25\sin2\pi x$,
+stretched grid with $N=4n_x$, curved isopycnals, a compactly supported
+tracer, and an analytic (SymPy) oracle for $LT$ and $L^2T$. Vermillion:
+max-norm error of the composite $-L(LT)$ relative to the largest exact
+biharmonic tendency, 0.62, 0.24, 0.16, 0.31 at $n_x=16$ to 128: no
+convergence. Green dashed: $L_2$ error of one pass $LT$, 0.23 to
+$4.6\times10^{-3}$. Blue: $L_2$ error of the solution $u$ of
+$(I+t_BL_h^2)u=f$ relative to $T$, for $t_B=10^{-3}$ (filled; 0.19 to
+$2.0\times10^{-3}$) and $10^{-5}$ (open; $9.8\times10^{-2}$ to
+$1.1\times10^{-3}$), order 2.02. Dotted: slope 2.}
+\label{fig:biharmonic}
+\end{figure}
+
+\subsection{Continuity}
+$L$ must be a continuous function of $\rho$ because density evolves in
+time. Gate G13 (continuity) finds no jump when node densities cross, when
+an end node enters or leaves the other column's range, or when the common
+range shrinks to nothing: the worst jump is $7\times10^{-7}$ for a density
+change of $2\times10^{-7}$, where the rejected rules give 0.06--0.48
+\ev{gate G13}. After review round 2 passed the gate with a weight that
+jumps when an interpolation coefficient crosses 0.25, G13 also follows
+random straight paths in density space, 4096 steps each, and subdivides the
+8 largest increments 16-fold: a continuous operator's largest increment
+falls 16-fold, a jump not at all; measured ratio 0.065. Review round 2
+found no jump along 48 random density paths (14{,}592 increments, refined
+to steps of $2\times10^{-10}$) \ev{review round 2}.
+
+\subsection{The fifteen gates}
+
+\begin{table}[p]
+\centering
+\scriptsize
+\begin{tabular}{p{0.04\textwidth}p{0.26\textwidth}p{0.28\textwidth}p{0.30\textwidth}}
+\toprule
+gate & what it tests & when and why added & headline number\\
+\midrule
+G1 & loop flux form equals matrix form; $VL$ symmetric, negative
+semidefinite; conservative; $T^{\mathsf T}V(-L^2)T\le0$ & before the first
+run; exact-tie cases added after review round 1 & roundoff (loop vs
+matrix 2--4e-16, asymmetry $\le$6e-17)\\
+G2 & largest eigenvalue against $r$, uniform stratification & before the
+first run & 3.85 to 2.94 for $r=0.5$ to 20; unlimited triads 4.3 to 1633\\
+G3 & $T=a+b\rho$ has zero tendency & before the first run & $\le$1.2e-15 in
+five configurations\\
+G4 & equals unlimited switching triads for $r\le1$ ($\alpha=1$, interior
+rows) & before the first run & 4e-16 at $r\le1$; 0.57 at $r=1.5$\\
+G5 & leakage for $T=f(\rho)$, single pass, against triads & before the
+first run; absolute measure added after round 1 & $r=2.5$: 6e-5 vs 0.195
+clipped; $r=10.5$: 1e-5 vs 0.78\\
+G6 & sloping bottom, flat isopycnals & before the first run & 2.5e-3 vs
+0.55 clipped\\
+G7 & eigenvalue against stratification contrast; flat columns on any
+vertical grid; tilted ROMS grids; strong beside weak; random search &
+before the first run; tightened after round 1 (an arithmetic mean passed);
+ROMS check after round 1 (failed first run: led to $\gamma$); round-4 case
+and 240-case search after round 4; doubled-cap case after round 5 &
+3.69--3.90 over contrast 1--100; exactly 4.000 flat; 2.07 round-4 case;
+3.85 (5.73 blended) random; 4.45 offset columns\\
+G8 & manufactured solution, planar isopycnals, $r=0.5$, 2.5, 10.5 & before
+the first run & order 2.00, 2.00, 1.98\\
+G9 & manufactured, curved isopycnals, $x$-varying stratification, sloping
+stretched grid & after the first run: a mutation test showed only G1 could
+see a wrong $\alpha$ geometry on a sloping grid; failed for the first two
+weights & order 1.80, finest error 0.19\%\\
+G10 & leakage of the biharmonic composite & after G9, because production
+is biharmonic; passed first run & 2e-5 vs 0.20 ($r=2.5$); 2e-6 vs 0.74
+($r=10.5$); 3.3e-3 vs 0.63 (slope)\\
+G11 & biharmonic resolvent: bound holds, solutions converge & after round
+1 (composite pointwise inconsistent); two harness tolerances repaired &
+order 2.0\\
+G12 & $\kappa$: zero, linear, local, exact level Laplacian for flat
+columns; variable-$\kappa$ manufactured & after round 1 (all ten gates
+passed with $\kappa$ ignored) & roundoff; order 1.99\\
+G13 & continuity of $L$ in density: named events, random ties, random
+density paths & after round 1; random paths after round 2 & worst jump
+7e-7 for a change of 2e-7; subdivision ratio 0.065\\
+G14 & pins two limits: first order at node crossings; cost of the
+receiving cap & after round 2, and after round 5; the only gate with
+thresholds written after its numbers were seen & $N\times$error 1.89, 2.11
+(limit 2.34); order 1.99 below; $L_2$ 1.44; bottom row 43\%, 37\%, 34\%\\
+G15 & the stratification blend: structure, limits, conditioning,
+continuity, untouched rows, eigenvalue, the confidence law & written
+before the blend existed (after amendment N1a); law check and the
+reviewer's compact case after round 3; round-4 sensitivity case &
+sensitivity $\times$ blend step $\le$1.35; finite shift 5e-4 (unblended 1.6);
+ratio 0.063; 167 and 201 rows unchanged\\
+\bottomrule
+\end{tabular}
+\caption{\textbf{The fifteen gates} of \file{proto2d/test\_gates.py}, with
+what each tests, when and why it was added, and its headline number
+(record 9.5--9.6 and lab notebook). Eigenvalues in units of
+$\kappa/\dx^2$; leakage as defined at the start of this note. ``Before
+the first run'' means the gate and its thresholds were written before the
+prototype was first run. All fifteen pass.}
+\label{tab:gates}
+\end{table}
+
+\subsection{How sharp the gates are}
+The mutation test (\file{proto2d/mutation\_test.py}) runs deliberately
+broken variants of the prototype through the gates. The latest count is 30
+variants, 29 caught; the survivor is a known exact equivalent (the order of
+two nodes at the same density, which cannot change the functional because
+their residuals are equal and opposite). The earlier forms of the end term
+and seven blend variants are among those caught. The reviewers also found
+five gate holes, each closed in turn: all ten gates of the time passed with
+$\kappa$ ignored (round 1, closed by G12); an arithmetic sublayer mean
+passed G7 (round 1); a weight that jumps at an interpolation-coefficient
+threshold passed G13 (round 2); $\theta^2$ in place of $\theta$ passed all
+of G15 (round 3); and a doubled receiving cap passed G7, G12, G13 and G15
+together (round 5).
+
+%======================================================================
+\section{Weak stratification and the blend}
+
+In this section N1 is the zero-flux rule for cells without a match, N1a its
+amendment (a blend toward along-sigma exchange driven by stratification,
+accepted by the PI on 2026-11-15), and G15 the gate written for the blend.
+
+\subsection{The ill-conditioning}
+
+Matching is ill-conditioned where the density step between levels is
+small. From \eqref{eq:path},
+\begin{equation}
+\frac{\partial c_1}{\partial\rho_a}=\frac1{\rho_{b_1}-\rho_{b_2}}:
+\label{eq:m8}
+\end{equation}
+the landing position moves by one whole cell when the density changes by
+one layer step. As the step goes to zero the operator's sensitivity to
+density grows like 1/step, although the operator itself stays bounded,
+symmetric and dissipative \ev{proof, \file{math\_supplement.md} M8}.
+
+Review round 2 measured it on ROMS grids ($N=60$, eight levels with
+density steps $10^{-3}$ to $10^{-6}$ of the interior step): shifting that
+layer's density by $10^{-3}$ of the interior step changes matrix entries by
+93--97\% of the largest entry, at the surface and at the bottom alike.
+Nothing else breaks: $L$ stays continuous, the eigenvalue stays at 4.00,
+$T=a+b\rho$ is still annihilated, and leakage stays below $10^{-4}$ for a
+tracer that does not resolve the weak layer (0.30--0.32 for one that does)
+\ev{review round 2}. So in a mixed layer the paths swing with density noise
+while the operator stays stable and dissipative. The reviewer derived
+constraints for any cure: it must be a continuous, symmetric, nonnegative
+taper of the path weight (flooring the interpolation denominator destroys
+the $\rho$ null vector; deleting paths destroys continuity), and the weight
+must fall at least linearly with the density step. The PI's reason for
+accepting the amendment was physical: a neutral direction has no clear
+meaning or purpose in a mixed layer (record 9.3, amendment N1a).
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.58\textwidth]{figs/fig_weak_sensitivity.pdf}
+\caption{\textbf{Sensitivity of $L$ to density in a weak surface layer, with
+and without the blend} (gate G15(d) configuration). Four sloping ROMS-like
+columns, $N=60$, interior density step 1 per level; eight levels at the
+surface have a step reduced to the value on the horizontal axis (from 0.2
+to $10^{-5}$ of the interior step, decreasing to the right), in all
+columns (solid) or in one column only (dashed). Vertical axis: the largest
+change of an entry of $L\dx^2$ per unit shift of that layer's density in
+one column, multiplied by the blend's critical density step $d^*=0.05$
+interior steps (the dotted line, where the blend starts). Without the blend
+(vermillion) it grows like 1/step, to 6730 (all columns) and 3130 (one
+column) at $10^{-5}$; with the blend (blue) it stays at or below 1.35.}
+\label{fig:weaksens}
+\end{figure}
+
+\subsection{The rule}
+
+The blend (record 9.6; switched on by the critical gradient $g^*$ in
+\file{redi2d.py}) has four steps:
+\begin{enumerate}
+\item Make each column's profile monotone from the top down,
+$\rho_m[k]=\max(\rho[k],\rho_m[k+1])$; all matching uses $\rho_m$, so any
+profile is accepted. This is also the rule for unstable and non-monotone
+profiles that N1 had left open.
+\item Give each centre interval a confidence and each node the smaller of
+its two neighbours':
+\begin{equation}
+\phi_{k+1/2}=\operatorname{clip}\!\left(\frac{\rho_m[k]-\rho_m[k+1]}{\dz_r\,g^*},\,0,\,1\right),
+\qquad \theta_k=\min(\phi_{k-1/2},\phi_{k+1/2}),
+\label{eq:phi}
+\end{equation}
+with $\dz_r$ the centre spacing.
+\item Multiply each neutral path's weight by
+$\theta_a\,(c_1\theta_{b_1}+c_2\theta_{b_2})$.
+\item Give each U-face and level an along-sigma pair, residual
+$T_{R,k}-T_{L,k}$, weight $(1-\theta_{L,k}\theta_{R,k})\,\kappa\,H_{z,\rm
+face}/\dx$, in the same functional.
+\end{enumerate}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[x=1cm,y=0.78cm,font=\small]
+ \newcommand{\twocols}{%
+  \fill[sig!12] (3.5,2.8) rectangle (5.5,4.2);
+  \foreach \k in {0,...,5} {
+    \draw[sig] (0,0.7*\k) rectangle (2,0.7*\k+0.7);
+    \draw[sig] (3.5,0.7*\k) rectangle (5.5,0.7*\k+0.7);
+    \node[node,minimum size=5pt] at (1,0.7*\k+0.35) {};
+  }
+  \foreach \k/\c in {0/black,1/black,2/black,3/sig,4/white,5/white}
+    \node[circle,draw=black,fill=\c,inner sep=0pt,minimum size=5pt] at (4.5,0.7*\k+0.35) {};
+  \foreach \k/\p in {0/1,1/1,2/1,3/{\tfrac12},4/0}
+    \node[font=\scriptsize,anchor=west] at (5.55,0.7*\k+0.7) {$\phi{=}\p$};
+  \node[font=\footnotesize] at (1,-0.35) {column $L$};
+  \node[font=\footnotesize] at (4.5,-0.35) {column $R$};
+  \node[font=\scriptsize,sig] at (4.5,4.4) {mixed layer};
+  \draw[cur,very thick] (1,3.15) -- (4.5,1.4);
+  \draw[cur,thick,fill=white] (4.5,1.4) circle (2.2pt);
+ }
+ \begin{scope}
+  \node at (2.75,5.1) {(a) built: $1-\theta_L\theta_R$};
+  \twocols
+  \draw[rej,line width=0.8pt,<->] (2.05,2.45) -- (3.45,2.45);
+  \draw[rej,line width=1.8pt,<->] (2.05,3.15) -- (3.45,3.15);
+  \draw[rej,line width=1.8pt,<->] (2.05,3.85) -- (3.45,3.85);
+  \node[rej,font=\scriptsize,fill=white,inner sep=1pt] at (2.75,2.45) {$\tfrac12$};
+  \node[rej,font=\scriptsize,fill=white,inner sep=1pt] at (2.75,3.1399999999999997) {1};
+  \node[rej,font=\scriptsize,fill=white,inner sep=1pt] at (2.75,3.8399999999999994) {1};
+  \foreach \k in {0,1,2}
+     \node[sig,font=\scriptsize] at (2.75,0.7*\k+0.35) {0};
+ \end{scope}
+ \begin{scope}[xshift=8.3cm]
+  \node at (2.75,5.1) {(b) half-budget: $1-\tfrac12(\theta_L^2+\theta_R^2)$};
+  \twocols
+  \draw[rej,line width=0.6pt,<->] (2.05,2.45) -- (3.45,2.45);
+  \draw[rej,line width=0.9pt,<->] (2.05,3.15) -- (3.45,3.15);
+  \draw[rej,line width=0.9pt,<->] (2.05,3.85) -- (3.45,3.85);
+  \node[rej,font=\scriptsize,fill=white,inner sep=1pt] at (2.75,2.45) {$\tfrac38$};
+  \node[rej,font=\scriptsize,fill=white,inner sep=1pt] at (2.75,3.1399999999999997) {$\tfrac12$};
+  \node[rej,font=\scriptsize,fill=white,inner sep=1pt] at (2.75,3.8399999999999994) {$\tfrac12$};
+  \foreach \k in {0,1,2}
+     \node[sig,font=\scriptsize] at (2.75,0.7*\k+0.35) {0};
+ \end{scope}
+\end{tikzpicture}
+\caption{\textbf{Schematic S7: the blend at a stratified/mixed face.} Two
+columns of six levels. Column $L$ is stratified throughout (node confidence
+$\theta=1$, black). Column $R$ has a mixed layer at the top (grey band):
+the interval confidences $\phi$ (written on $R$'s intervals) fall from 1 to
+0, and each node takes the smaller $\phi$ of its two intervals, so
+$\theta_R=1,1,1,\tfrac12,0,0$ from the bottom (black, black, black, grey,
+white, white). Blue: the neutral path of $L$'s fifth cell, which lands
+between two nodes of the stratified part of $R$; its factor
+$\theta_a(c_1\theta_{b_1}+c_2\theta_{b_2})$ is 1, so it keeps its full
+weight. Vermillion double arrows: along-sigma pairs at each level, labelled
+with their weight $s(\theta_L,\theta_R)$ as a fraction of
+$\kappa H_{z,\rm face}/\dx$; 0 where both cells are stratified. (a) The
+built rule $1-\theta_L\theta_R$ gives the stratified cells of $L$ in the top
+two levels a full along-sigma pair with the mixed cells of $R$, while the
+fifth cell also keeps its full neutral path: two full exchanges across one
+face, the double count behind the larger eigenvalue, and a full
+along-sigma flux into stratified water. (b) The half-budget rule
+$1-\tfrac12(\theta_L^2+\theta_R^2)$ gives those faces half a pair: the mixed
+cell's unused half only. Not drawn: the max rule
+$1-\max(\theta_L,\theta_R)^2$ gives no along-sigma pair at any of these
+levels, because $L$ is stratified; stratified water then has no first-pass
+leak, and $R$'s fully mixed cells exchange nothing with $L$ (their own
+paths carry the factor $\theta_a=0$). The rule first offered as the
+alternative, $(1-\theta_L)(1-\theta_R)$, does the same here but fails the
+flat-column calibration (Table~\ref{tab:calib}).}
+\label{fig:S7}
+\end{figure}
+
+\paragraph{Why this form.} It is one functional of squares, so it is
+symmetric, dissipative and conservative for any profile. The path factor is
+symmetric in launch node and landing point (the rule of Section~4.5), so it
+adds no jump at density crossings. It is at most $\phi$ of the landing
+bracket and of the launch node's own brackets, and those are exactly the
+density steps whose smallness makes a path ill-conditioned, so the weight
+falls at least linearly with the step that causes the trouble, the
+reviewer's condition. Hence (weight)$\times(\partial c/\partial\rho)$ is at
+most $1/(g^*\dz)$ however small the step, and the sensitivity is bounded by
+$C/(g^*\dz)$ \ev{proof of the algebra, \file{math\_supplement.md} M8; the
+constant $C$ is measured, Section~7.3}. For identical flat columns a path
+lands on its own level, the factor is $\theta_k^2$, the sigma weight is
+$1-\theta_k^2$, and the two parts sum to the level Laplacian for every $g^*$.
+A product, not a mean, of the launch and landing $\theta$ is needed: with a
+mean, a well-stratified cell landing in a neighbour's mixed layer keeps
+half its weight and all of the 1/step sensitivity. The mean was the lead's
+first idea, by analogy with $\kappa$ and $\gamma$; the ``weak layer in one
+column only'' case in G15 separates the two, and the mean is now a caught
+mutation.
+
+One internal change came with the blend: a sublayer's thickness in a
+column is now the thickness of the open density interval, so an exactly
+neutral stretch of a profile has zero thickness in density space; for
+strictly stable profiles this is the old value.
+
+\subsection{What gate G15 shows}
+
+G15's thresholds were written before the blend existed.
+\begin{itemize}
+\item \emph{Structure} with the blend on, including profiles with unstable
+segments: loop and matrix forms agree to $2\times10^{-16}$; symmetric,
+negative semidefinite, conservative.
+\item \emph{Limits}: $g^*\to0$ gives the unblended operator (difference 0);
+$g^*\to\infty$ gives the along-sigma Laplacian ($4\times10^{-19}$);
+identical flat columns on uniform, stretched and ROMS-like grids give the
+level Laplacian for every $g^*$ ($3\times10^{-16}$).
+\item \emph{Conditioning}, the reviewer's weak-layer test
+(Table~\ref{tab:weak}, Figure~\ref{fig:weaksens}). Shifting the weak layer
+by $10^{-3}$ of the interior step changes matrix entries by
+$5\times10^{-4}$ (unblended: 1.6).
+\item \emph{Continuity}: along six random density paths that pass through
+static instability, the largest increment of $L$ falls 16-fold when the
+step is cut 16-fold (ratio 0.063; a jump would give 1).
+\item \emph{Untouched rows}: rows of cells with $\theta=1$ all round (167 and
+201 rows in the two cases) are identical to the unblended operator to the
+last bit.
+\item \emph{Eigenvalue}: 3.39 in the weak-layer cases, 3.90--4.03 for the
+front configuration at contrast 1--100, at most 3.17 on the rough random
+profiles.
+\item \emph{The law itself} (added after review round 3 passed all of G15
+with $\theta^2$ in place of $\theta$): with uniform stratification on a
+uniform grid $\theta$ is one known number and $Q$ must equal
+$\theta^2Q_{\rm unblended}+(1-\theta^2)Q_\sigma$ (agreement
+$3\times10^{-15}$). An integer density input must give the same operator
+as a float one (it did not, before round 3).
+\end{itemize}
+
+\begin{table}[htbp]
+\centering
+\footnotesize
+\begin{tabular}{lccccc}
+\toprule
+layer step / interior step & 0.2 & 0.05 & 0.02 & $10^{-3}$ & $10^{-5}$\\
+\midrule
+blended, weak layer in all columns & 0.34 & 1.35 & 0.85 & 0.04 & 0.01\\
+blended, weak layer in one column only & 0.21 & 0.69 & 0.81 & 0.78 & 0.78\\
+unblended, all columns & 0.34 & 1.35 & 3.4 & 67 & 6700\\
+unblended, one column & 0.21 & 0.69 & 1.6 & 31 & 3100\\
+\bottomrule
+\end{tabular}
+\caption{\textbf{Sensitivity of $L$ to density, times the blend's density
+step} (gate G15(d); record 9.6). ROMS-like grid, $N=60$, eight levels with
+the given density step at the surface or the bottom, the blend starting at
+5\% of the interior step.}
+\label{tab:weak}
+\end{table}
+
+\paragraph{The sensitivity constant.} After review round 3, the largest
+sensitivity in a 420-geometry search was 10.7 times the blend step with the
+spacing where the sensitivity sits, so the bound is $C/(g^*\dz_r)$ with the
+local $\dz_r$, $C$ about 11. Round 4 found 28 to 97 in a strong-beside-weak
+family, traced to the end term (Section~5); after the receiving cap, 1.1 in
+that case and at most 4.3 in 9600 cases. Round 5 found at most 5.5 in 7200
+single-cell probes, bounded as the layer weakens \ev{review rounds 3, 4, 5}.
+\file{math\_supplement.md} summarises this as $C$ about 5 measured.
+
+\subsection{What is given up on purpose}
+
+Where $\theta<1$ the operator diffuses along sigma, so $T=a+b\rho$ no longer
+has zero tendency there. In a mixed layer that is the intent, and it is what
+third-order upstream advection does everywhere without rotation. The
+criterion is a density gradient, not a density step or a slope, because it
+is the physical statement (an $N^2$ threshold); a critical step or a
+critical slope would not have prevented the round-3 end-term failure, and a
+slope criterion cannot bound the sensitivity of a weak, nearly horizontal
+layer at all \ev{review round 3}. On a stretched grid with a fixed density
+step per level, a gradient criterion makes the thick deep cells count as
+weakly stratified; that caught the lead's own gate on its first run (part
+(g) of G15 took ``the far half of the column'' as well stratified and found
+a change of $1.4\times10^{-3}$). The record's warning for the Fortran stage:
+set the critical $N^2$ too high and the blend bites in the deep ocean as
+well as in mixed layers.
+
+The lead's other judgment calls: the monotone profile is taken from the top
+down; $\theta$ is the minimum of the adjacent $\phi$; the blend target is
+along-sigma, not geopotential; and no distance-from-boundary factor (the
+legacy taper's $h_{\rm bls}$, $h_{\rm bbl}$) has been added, though one can
+multiply $\theta$. To decide at the Fortran stage: the value of the
+critical $N^2$, and whether to keep the legacy depth taper as an extra
+factor.
+
+\subsection{The eigenvalue with the blend}
+
+The neutral and along-sigma parts are complements only for flat columns. In
+general a stratified cell can keep a full-weight neutral path into the
+stratified part of its neighbour and, at the same time, a full-weight sigma
+pair with a mixed cell at its own level (Schematic S7a); the eigenvalue can
+then approach the sum of the two parts \ev{argument, M8}. A bound of 4.4
+claimed for the blend was withdrawn after review round 3 measured 4.67 (a
+surface mixed layer over tilted stratification), 4.83 (an outcropping front)
+and up to 4.87 at $N=100$ on smooth ROMS-like fields. No bound below the sum
+of the two parts (about 8) is claimed; the largest measured is 8.07 (review
+round 5), against 4.99 unblended. The explicit time-step limit must be
+taken from the measured eigenvalue.
+
+%======================================================================
+\section{Known limits}
+
+Table~\ref{tab:limits} collects every limit the record states as accepted,
+with its size, where it bites, why it was accepted and what would remove
+it. Where the record does not say what would remove a limit, the table says
+so. Gates are named by number: G11 (biharmonic resolvent), G14 (pinned
+limits), G15 (blend).
+
+\begin{table}[htbp]
+\centering
+\scriptsize
+\begin{tabular}{p{0.14\textwidth}p{0.17\textwidth}p{0.17\textwidth}p{0.19\textwidth}p{0.17\textwidth}}
+\toprule
+limit & size & where it bites & why accepted & what would remove it\\
+\midrule
+First order at node crossings & error of $LT$ $\to2.34/N$; 2.9\% to 1.0\%
+at an $r=1$ crossing for $N=30$ to 200; 5.9\% to 2.0\% at $r=2$ &
+stretched grids, at levels where the landing point falls on a node; terms
+with vertical curvature of $T$ & solutions converge at order 2 (G11;
+reviewer's time-dependent tests); a few per cent of a numerically sized
+coefficient on a thin set of levels & higher-order interpolation; no remedy
+planned\\
+Composite $-L(LT)$ not pointwise consistent & 16--62\% on the curved test;
+$\pm0.5$ in the jitter example & wherever layer thickness varies in $x$ &
+the resolvent bound \eqref{eq:m7}; solution errors order 2.0 (G11);
+switching triads show twice the defect & none planned\\
+Rough vertical grids & no convergence with tilted isopycnals on a grid with
+cell-to-cell thickness jitter; a thin cell's eigenvalue grows like
+1/thickness (21.8 for a 2\% cell at $r=0.5$) & non-smooth vertical grids &
+the grid must be a smooth stretching (ROMS s-coordinates are) & not stated
+in the record\\
+Receiving cap cost & bottom row of $L$ changes by 43\%, 37\%, 34\% at
+$N=30$, 60, 100 & end cells landing among thinner cells (sloping bottom,
+stretched grid, tilted isopycnals) & the uncapped form is no better
+reference and gives eigenvalue 38; pinned in G14 & paths from the
+neighbour's cells onto the end cell, which treats it as homogeneous and
+loses the exact $\rho$ null vector there\\
+Cells with no neutral partner & no flux across that face; a zero row where
+the density is outside every neighbour's range (31 of 480 cells in the
+round-3 outcrop; 7 at a warm-filament core) & outcrops stratified to the
+surface; interior surface density minima; bottom extremes & N1 keeps
+$a+b\rho$ exact; MOM6 makes the same choice & Decision 2 (Section 9.2)\\
+N1 disconnects non-overlapping centre ranges & two columns lose all
+exchange & needs a depth ratio above $2N-1$ between neighbours with flat
+isopycnals & not reachable on a real grid & not stated\\
+Blend leak at stratified/mixed faces & 151\% of along-sigma in the 18
+cells beside a mixed one (lead's case); composite leak in 34 cells & the
+edge of a mixed layer & noise control there & Decision 1 (Section 9.1)\\
+Eigenvalue with the blend & up to 8.07 (4.99 unblended) &
+rough profiles, weak beside strong & bounded; take the time step from the
+measured value & not stated\\
+Side effect of $\gamma$ & a field linear in $x$, $z$ gets $10^{-2}$
+($N=30$) to $1.2\times10^{-4}$ ($N=240$) & planar isopycnals on
+stretched grids & second-order small & not stated\\
+Undamped modes constant on isopycnals & damping ratio roundoff at integer
+$r$, $8\times10^{-5}$ at $r=2.5$ & 2$\dx$ patterns with vertical
+wavelength near $2r$ levels & by design of an exactly neutral operator &
+untested premise (Section 9.4)\\
+Leakage ratio is relative & uninformative for an aliased tracer & any
+leakage figure & absolute measure printed beside it & not applicable\\
+Comparison triads are a surrogate & the triad operator has the two
+reassessment fixes, no boundary taper, no $f^2$ floor & every
+``against triads'' number & fairness of comparison & not stated\\
+\bottomrule
+\end{tabular}
+\caption{\textbf{Known limits} (record 9.5--9.6, \file{confer\_synthesis.md},
+lab notebook). Eigenvalues in units of $\kappa/\dx^2$.}
+\label{tab:limits}
+\end{table}
+
+%======================================================================
+\clearpage
+\section{The decisions}
+
+On 2026-11-16 the lead sent one brief, for one round, to two outside models
+of other families: ``codex'' (the reviewer of the five review rounds, at
+maximum effort) and ``Gemini''. Their claims were treated as hypotheses.
+This section uses only the lead's adjudication in
+\file{confer\_synthesis.md}, with its status words: \st{reproduced} (rerun
+by the lead with the prototype, script named), \st{checked} (algebra
+verified by hand), \st{argument} (reasoning the lead finds sound, not
+tested), \st{not checked}, \st{not reproduced}, \st{not built}. The lead
+found the two models different in kind: codex ran small tests and reported
+them exactly, and everything of its that was rerun reproduced to the last
+digit; Gemini was more inventive (it produced the rule the lead now prefers
+for Decision 1, and the sharpest statement of the untested premise), and
+its headline numbers that could be rerun reproduced, but several others
+could not be traced to a case the lead could rebuild. Those numbers are not
+quoted here.
+
+%----------------------------------------------------------------------
+\subsection{Decision 1: the along-sigma weight at a stratified/mixed face}
+
+\paragraph{The question.} Which along-sigma weight $s(\theta_L,\theta_R)$
+should a face carry between a stratified cell ($\theta=1$) and a mixed one
+($\theta=0$)?
+
+\paragraph{The picture.} Schematic S7 (Section~7.2) shows what the built
+and half-budget rules do at such a face; Figure~\ref{fig:blendrules}
+computes the three calibrated rules on a mixed layer of varying depth over
+tilted stratification.
+
+\paragraph{The mathematics.} With identical columns of uniform confidence
+$t$, the neutral part is $t^2$ times the level Laplacian, so recovering the
+level Laplacian exactly needs
+\begin{equation}
+s(t,t)=1-t^2 .
+\label{eq:calib}
+\end{equation}
+codex's derivation: if $s$ is symmetric and linear in each confidence
+separately, $s(a,b)=1-ab$ is the only solution; writing
+$s=p+q(a+b)+m\,ab$, condition \eqref{eq:calib} for all $t$ forces $p=1$,
+$q=0$, $m=-1$ \st{checked}. The separate linearity is a modelling choice,
+as codex says. Gemini's derivation: each face's exchange is two directed
+halves, one owned by each cell; a cell with confidence $\theta$ uses
+$\theta^2$ of its half neutrally, so only its unused half,
+$(1-\theta^2)/2$, goes to along-sigma exchange, giving
+$s(a,b)=1-(a^2+b^2)/2$; it satisfies \eqref{eq:calib} \st{checked}, is a
+polynomial with Lipschitz constant 1, and gives $s(1,0)=\tfrac12$. A third
+calibrated rule, $1-\max(a,b)^2$, puts no sigma flux into a stratified
+cell. Two further facts frame the choice. Within a sum of squares, any
+positive sigma exchange between unequal densities destroys the $\rho$ null
+vector, because the energy $w_\sigma(\rho_R-\rho_L)^2$ cannot be cancelled
+by other squares \st{checked}. And the production operator is the
+biharmonic: with $L=N+S$ (neutral part $N$, sigma part $S$, $N\rho=0$),
+\begin{equation}
+-L^2\rho=-N(S\rho)-S(S\rho),
+\label{eq:composite}
+\end{equation}
+so the neutral part redistributes what the sigma part created, and a rule
+with no first-pass leak still leaks in the second pass (summary,
+correction 2) \st{reproduced}.
+
+\paragraph{The options and their costs.} Table~\ref{tab:calib} is the
+flat-column calibration of four rules, and Table~\ref{tab:fourcase} the
+three calibrated ones on four cases. The alternative the record had
+offered, $(1-\theta_L)(1-\theta_R)$, halves the Laplacian and quarters the
+biharmonic damping wherever both columns are half-confident; it changes
+much more than the stratified/mixed face, and it breaks the gate condition
+``flat identical columns give the level Laplacian for every $g^*$'' (G15
+part (c)). This argument against it was new to the lead. Among the three
+calibrated rules: the half-budget rule leaks 31--46\% less than the built
+rule in all four cases, has a lower or equal eigenvalue (back under 4.4 on
+these smooth fields), and leaves exactly as many weakly damped faces. The
+max rule has no first-pass leak and the lowest eigenvalue, but more weakly
+damped faces: 18 against 6, 38 against 32, 119 against 21 and 21 against 4.
+In the lead's case the leak in a stratified cell beside a mixed one is
+0.96, 0.50 and 0.00 of the density difference across the shared face for
+the three rules: $s(1,0)$ made visible. codex also proposed a family that
+interpolates between the built and max rules,
+$s_\eta(a,b)=(1-\eta)(1-ab)+\eta(1-\max(a,b)^2)$, $0\le\eta\le1$: symmetric,
+nonnegative, Lipschitz, calibrated for every $\eta$, with $s(1,0)=0$ at
+$\eta=1$ \st{argument} for the properties, the calibration at $\eta=1$
+\st{reproduced}; it is \st{not built} and not gated.
+
+\begin{table}[htbp]
+\centering
+\footnotesize
+\begin{tabular}{lcc}
+\toprule
+sigma weight $s(a,b)$ & $s(1,0)$ & operator at $\theta=\tfrac12$\\
+\midrule
+$1-ab$ (built) & 1 & 1.00\\
+$(1-a)(1-b)$ (alternative in the record) & 0 & 0.50\\
+$1-\min(a,b)$ & 1 & 0.75\\
+$1-\max(a,b)^2$ & 0 & 1.00\\
+\bottomrule
+\end{tabular}
+\caption{\textbf{Flat-column calibration} (\file{confer\_synthesis.md}
+Section 1, \st{reproduced} by \file{verify\_codex.py}). Identical flat
+columns with $\theta=\tfrac12$ everywhere; the operator as a multiple of
+the level Laplacian. A correctly calibrated rule gives 1.00.}
+\label{tab:calib}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\scriptsize
+\begin{tabular}{llcccc}
+\toprule
+case & rule & leak & $\lambda_{\max}\dx^2/\kappa$ & weak faces &
+largest second-pass leak in $\theta{=}1$ cells\\
+\midrule
+round-3 surface mixed layer & built & $3.8\times10^{-3}$ & 4.67 & 6 & $2.7\times10^{-2}$\\
+ & half & $2.6\times10^{-3}$ & 4.24 & 6 & $1.6\times10^{-2}$\\
+ & max & $3\times10^{-16}$ & 3.85 & 18 & $6.9\times10^{-4}$\\
+round-3 bottom mixed layer & built & $5.2\times10^{-2}$ & 3.85 & 32 & $4.0\times10^{-1}$\\
+ & half & $3.4\times10^{-2}$ & 3.85 & 32 & $1.7\times10^{-1}$\\
+ & max & $2\times10^{-16}$ & 3.85 & 38 & $9.7\times10^{-3}$\\
+round-3 outcropping front & built & $1.1\times10^{-1}$ & 4.83 & 21 & $6.1\times10^{-1}$\\
+ & half & $6.8\times10^{-2}$ & 4.30 & 21 & $3.7\times10^{-1}$\\
+ & max & $9\times10^{-17}$ & 3.85 & 119 & $1.8\times10^{-3}$\\
+lead's mixed layer (Fig.~\ref{fig:blendrules}) & built & $3.4\times10^{-3}$ & 4.42 & 4 & $3.8\times10^{-2}$\\
+ & half & $1.9\times10^{-3}$ & 3.99 & 4 & $1.3\times10^{-2}$\\
+ & max & $3\times10^{-16}$ & 3.99 & 21 & $6.3\times10^{-3}$\\
+\bottomrule
+\end{tabular}
+\caption{\textbf{The three calibrated rules on four cases}
+(\file{confer\_synthesis.md} Section 1, \st{reproduced} by
+\file{verify\_gemini.py} and \file{figs/manifest.txt}). ``Built'':
+$1-\theta_L\theta_R$; ``half'': $1-(\theta_L^2+\theta_R^2)/2$; ``max'':
+$1-\max(\theta_L,\theta_R)^2$. Leak: rms $|L\rho|$ over the $\theta=1$
+cells, normalised by the domain rms of $\rho'$. Weak faces: cells whose
+weaker face carries under 10\% of the level-Laplacian exchange.}
+\label{tab:fourcase}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{figs/fig_blend_rules.pdf}
+\caption{\textbf{Decision 1: three calibrated sigma-weight rules on a mixed
+layer.} Twenty-four columns on a ROMS grid ($N=40$, $\theta_s=6$,
+$\theta_b=2$), depth 1 to 1.3; a surface mixed layer of varying depth
+(dashed line: its base) over stratification tilted at slope 0.25; blend
+critical gradient $g^*=0.3$; tracer $T=\rho$, whose exact neutral tendency
+is zero. (a) Node confidence $\theta$ (black 0, white 1) and isopycnals.
+(b)--(d) Spurious tendency $|L\rho|\dx^2$ in the $\theta=1$ cells under the
+built rule $1-\theta_L\theta_R$, the half-budget rule
+$1-\tfrac12(\theta_L^2+\theta_R^2)$, and the max rule
+$1-\max(\theta_L,\theta_R)^2$; (e) the same for pure along-sigma diffusion.
+(f)--(h) Exchange across each cell's weaker face, as a fraction of the
+level-Laplacian value, under the three rules. In the 18 stratified cells
+beside a mixed one, the first-pass tendency is 151\%, 81\% and 0\% of the
+along-sigma value for built, half and max, and the median ratio of
+$|L\rho|\dx^2$ to the density difference across the shared face is 0.96,
+0.50, 0.00 (0.16 for along-sigma). Eigenvalues 4.42, 3.99, 3.99 (3.98
+along-sigma). Cells whose weaker face carries under 10\% of the nominal
+exchange: 4, 4, 21 of 960; under the max rule one cell has an entirely zero
+row. Second pass: of the 497 stratified cells whose level neighbours are
+stratified and whose first-pass tendency is zero, $|L(L\rho)|\dx^4>10^{-9}$
+in 34, 34 and 19 cells, largest $1.5\times10^{-2}$, $8.2\times10^{-3}$,
+$6.3\times10^{-3}$. These figure numbers come from \file{figs/manifest.txt}
+and are not normalised like Table~\ref{tab:fourcase}, whose leak is divided
+by the domain rms of $\rho'$ and whose second-pass column is taken over all
+$\theta=1$ cells rather than this subset of 497.}
+\label{fig:blendrules}
+\end{figure}
+
+\paragraph{What each model said, and what the lead reproduced.}
+codex: keep the built rule as the reference (moderate confidence), for a
+different reason than the lead gave, namely the bilinear derivation above.
+It added that no rule is selected by the three requirements in the brief:
+an eigenvalue upper bound limits excess damping, minimising leakage favours
+no sigma exchange, and what is missing is a \emph{lower} bound on the
+damping of named unwanted modes. Its strongest objection to its own
+preference: persistent mixing at the mixed-layer edge may matter more than
+its small footprint suggests, and ``entrainment is already crude'' is not
+evidence that it is harmless. It found the composite leak of
+\eqref{eq:composite} \st{reproduced}. Gemini: replace the built rule by the
+half-budget rule (80\% confidence). It argued that the built rule
+double-counts, a stratified cell beside a mixed one keeping a full-weight
+neutral path and also receiving a full-weight sigma pair, which is why the
+eigenvalue with the blend rises from about 5 to about 8; that is
+\st{argument}, and it is the lead's own explanation (Section~7.5); the size
+is \st{reproduced} in Table~\ref{tab:fourcase}. Its objection to its own
+choice: the leak is only roughly halved, and over years, at a resolved
+mixed-layer base, it could still erode the pycnocline measurably compared
+with the max rule. It also tested and rejected a complement built from
+path factors, $1-(\tau_L+\tau_R)/2$: over a sloping bottom two fully
+stratified cells at one level can each have a path landing in the other
+column's bottom mixed layer, which would switch on sigma exchange between
+two stratified cells \st{argument} sound, its number \st{not checked}.
+Gemini's adversarial eigenvalue comparison of the built and half-budget
+rules is \st{not checked}: no gate or search has been run on the
+half-budget rule.
+
+\paragraph{Where the models disagree.} codex keeps the built rule as the
+reference; Gemini replaces it with the half-budget rule. codex did not see
+Gemini's rule.
+
+\paragraph{The lead's recommendation} (changed by the round). Drop
+$(1-\theta_L)(1-\theta_R)$, which fails the flat-column calibration. The
+choice is among the three calibrated rules, that is, the value of $s(1,0)$.
+Adopt the half-budget rule $1-(\theta_L^2+\theta_R^2)/2$ as the new
+reference: on every case measured it is no worse than the built rule on
+any axis and better on leak and stiffness. Keep the max rule as the
+alternative to compare against in the advection test, because it alone
+gives no first-pass leak, at the price of weakly damped faces along the
+mixed-layer base. Confidence that the half-budget rule beats the built
+rule: high (85\%; four cases, no search yet). Confidence that it beats the
+max rule in a transport test: moderate (55\%); that is what the test is for.
+A gate gap noticed while checking this: G15 pins the sigma weight only
+where $\theta_L=\theta_R$ (its closed-form check uses uniform $\theta$), so
+all three rules would pass it; any change of rule needs a new check at
+$\theta_L\neq\theta_R$, written first.
+
+\paragraph{The cheapest test that would settle it.} Both models proposed
+the same test. codex: one small translating mixed-layer front with the
+intended advection scheme and time stepping, comparing $\eta=0$,
+$\tfrac12$, 1; measure the decay of a grid-scale perturbation and the
+change of the background density under the actual biharmonic; if $\eta=1$
+controls noise equally well with materially less density modification,
+switch. Gemini: a 2D time-dependent sloshing mixed layer on a ROMS-like
+grid, centred fourth-order advection plus the biharmonic, comparing the
+three rules on the drift of the stratified water's density variance and
+the grid-scale variance at the mixed-layer front. This is case (2) of step
+A (Section~9.5).
+
+%----------------------------------------------------------------------
+\subsection{Decision 2: stratified cells with no neutral partner}
+
+\paragraph{The question.} What should a stratified cell exchange across a
+face where its density has no match in the neighbour column?
+
+\paragraph{The picture.} Figure~\ref{fig:outcrop}.
+
+\paragraph{The mathematics.} Under N1 such a path has $w_p=0$. A cell
+without a partner on one face can still exchange through its other face,
+and can still receive landings from the neighbour's paths. A cell has an
+entirely zero row of $Q$ when its density lies outside the centre-density
+range of every neighbour; a tracer impulse $q$ placed there then has
+$Qq=0$ and is not damped at all, by either pass. In the interior of a
+domain this needs a local extremum: a column whose surface water is lighter
+than the surface cell centres of both (in 3D, all four) neighbours, or
+whose bottom water is denser (\file{confer\_synthesis.md} item 0.3)
+\st{reproduced}.
+
+\paragraph{The evidence.} The record's statement ``31 of 480 cells have no
+neutral partner on a face and therefore no flux across it'' understated
+it. In that round-3 example (ROMS grid, 8 columns, $N=60$,
+$\rho=-z+0.12(x-\bar x)$) those 31 cells have entirely zero rows: the 28
+uppermost cells of the lightest column and the 3 lowest cells of the
+densest column, both at the walls. In the lead's uniform-grid outcrop
+(Figure~\ref{fig:outcrop}) 60 of 400 interior-column cells launch no path
+across one face, 40 have exactly zero exchange across one face, and only 4
+of 480 (all in the two wall columns) have a zero row \st{reproduced}. Zero
+rows are not confined to walls: Gemini's warm filament (periodic ROMS grid,
+16 columns, $N=40$, $\rho=-z-0.12\exp(-((x-x_8)/2)^2)$, stratified to the
+surface, $\theta=1$ everywhere) has 7 entirely zero rows at the filament
+core (column 8, levels 33--39), with or without the blend
+\st{reproduced}. Gemini names river plumes, meltwater lenses, diurnal warm
+layers and warm filaments as places where stratification is strongest at
+the surface, so the blend does not act.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.92\textwidth]{figs/fig_outcrop.pdf}
+\caption{\textbf{Decision 2: exchange in a planar outcrop.} Uniform grid,
+twelve columns of depth $H$, $N=40$, closed walls, no blend; planar
+isopycnals $\rho=-(z-0.9(x-\bar x))$ (thin lines), physical slope 0.9, grid
+slope ratio $r=S\dx/\dz=2.88$; each column is denser than its left
+neighbour at every level. Colour: the exchange of each cell with its left
+(a) and right (b) neighbour column, the sum of its row's entries in that
+column as a fraction of the level-Laplacian value $\kappa H_{z,\rm
+face}/\dx$. Connected cells exchange 0.552, which is
+$\alpha=1/(1+S^2)$. Crosses mark exactly zero exchange: the densest bottom
+cells have no partner in the lighter column to their left, the lightest top
+cells none in the denser column to their right. In the ten interior
+columns 60 of 400 cells launch no path across one face and 40 exchange
+nothing across one face, but each still exchanges across the other; only 4
+of 480 cells, all in the two wall columns, have an entirely zero row.}
+\label{fig:outcrop}
+\end{figure}
+
+\paragraph{The options and their costs.}
+\begin{enumerate}
+\item[(a)] \emph{Keep zero flux} (N1). It keeps $T=a+b\rho$ exact and
+leaves the zero rows undamped.
+\item[(b)] \emph{codex's continuous ``no-partner'' along-sigma pair}
+\st{not built}. Let $\delta$ be the distance of the launch density outside
+the neighbour's centre-density range; ramp $m=\delta/(\delta+\delta\rho^*)$
+with a prescribed positive scale (for example $g^*$ times a length), not the
+local density step; make it symmetric per face,
+$m_f=1-(1-m_{AB})(1-m_{BA})$; add the sigma pair through the functional. A
+sufficient eigenvalue allowance: if the added pair weights satisfy
+$\sum_{f\ni i}w_f\le\Lambda V_i/2$ for every cell $i$, then the added
+operator's largest eigenvalue is at most $\Lambda$, from
+$(T_i-T_j)^2\le2(T_i^2+T_j^2)$ \st{checked} (the bound).
+\item[(c), (d)] \emph{End cells as slabs; extrapolating the neighbour's
+profile.} These reach only densities within the neighbour's outer
+half-cell and so cure few of the partnerless cells; (d) also brings back
+extrapolation weights \st{argument}; the lead agrees.
+\item[(e)] \emph{Gemini's surface-only fallback} \st{not built}. For a
+launch cell lighter than the neighbour's lightest cell centre, reduce
+$\theta$ on that face by
+$\chi=\operatorname{clip}((\rho_{B,\rm top}-\rho_{A,k})/(g^*\Hz),0,1)$ and
+feed the reduced $\theta$ to the sigma weight only. It is continuous,
+symmetric, and zero wherever a partner exists, so every existing gate
+result is unchanged except at surface outcrops; the bottom is untouched.
+\end{enumerate}
+
+\paragraph{What each model said.} codex: retain the zero-flux rule in the
+next prototype, but reject ``wait for 3D runs'' as the validation plan. The
+zero rows are a real damping gap; they are not proof of instability
+(advection may carry a perturbation into a dissipative region, and a
+centred scheme can transport undamped modes stably), and the third
+dimension does not automatically fix them, since a configuration and
+perturbation uniform in $y$ keep the 2D problem \st{argument}. Why zero flux
+still: a neutral surface that ends at a boundary should not automatically
+acquire a density-crossing connection; a missing partner is a geometric
+fact, not evidence of mixing. The MOM6 precedent supports the
+interpretation but not its adequacy as a replacement for upstream
+dissipation: Shao et al.\ recommend piecewise-constant boundary cells in
+realistic applications, and their operator is not asked to replace an
+advection scheme's damping (codex's further statement about their
+idealised tests is \st{not checked}). Gemini: split the surface from the
+bottom (75\% confidence). At the bottom keep zero flux permanently: over a
+sloping bottom with flat isopycnals the deepest cells of the deeper column
+have no partner because at their depth the neighbour is rock; zero
+horizontal flux is the exact boundary condition there, and a no-partner
+along-sigma fallback would diffuse up the slope across flat isopycnals and
+undo the sloping-bottom result of gate G6 \st{argument}; the lead agrees;
+not run. This is a constraint on codex's fallback (b), which as stated does
+not distinguish the two boundaries. At the surface, zero rows occur in the
+interior (the filament above). Gemini also reported an advection experiment
+across the filament; it is \st{not checked} (no script was returned) and
+is treated as a hypothesis for step A.
+
+\paragraph{Where the models agree and disagree.} Both: keep zero flux as
+the reference, do not wait for 3D runs, test it in 2D with advection. They
+differ on whether a fallback should treat the surface and the bottom
+alike.
+
+\paragraph{The lead's recommendation.} Keep zero flux and test it in step
+A; any fallback is for the surface only, because at the bottom zero flux is
+the correct boundary condition over a slope. The record's wording is
+corrected (summary, correction 3), and ``only at walls'' is also wrong. The
+synthesis gives no confidence figure for the lead's position on this
+decision.
+
+\paragraph{The cheapest test.} codex: advect a perturbation initially
+supported on the zero rows with the actual centred remainder of the
+third-order upstream scheme and its time step; compare the zero-flux rule,
+the bounded fallback and the original upstream scheme over a few
+cell-transit times; persistent noise or growth would select the fallback;
+run before 3D. Gemini: a convergent surface front or buoyant lens,
+stratified to the surface, with advection; watch for grid-scale density
+ripples at the core under zero flux and under the surface-only fallback.
+This is case (3) of step A.
+
+%----------------------------------------------------------------------
+\subsection{Decision 3: the route to 3D}
+
+\paragraph{The question.} Should the 3D operator be two independent 2D
+operators $L_x+L_y$, or should a 3D Python prototype of the full form, with
+a third square, be built first?
+
+\paragraph{The mathematics} (\file{math\_supplement.md} M10; the continuum
+identity is a \ev{proof}, any discrete form a hypothesis). With slopes $S_x$,
+$S_y$, $\alpha=1/(1+S_x^2+S_y^2)$, unit normal
+$n=\alpha^{1/2}(-S_x,-S_y,1)$ and projector $P=I-nn^{\mathsf T}$,
+\begin{equation}
+\nabla T\cdot P\nabla T=\alpha\big[(T_x+S_xT_z)^2+(T_y+S_yT_z)^2+(S_yT_x-S_xT_y)^2\big].
+\label{eq:m10}
+\end{equation}
+In terms of the along-surface derivatives $D_xT=T_x+S_xT_z$ and
+$D_yT=T_y+S_yT_z$ this is
+\begin{equation}
+\alpha\big[(1+S_y^2)(D_xT)^2+(1+S_x^2)(D_yT)^2-2S_xS_y\,D_xT\,D_yT\big],
+\label{eq:m10b}
+\end{equation}
+the inverse of the surface metric
+$\begin{pmatrix}1+S_x^2&S_xS_y\\S_xS_y&1+S_y^2\end{pmatrix}$ (determinant
+$1/\alpha$), with eigenvalues 1 and $\alpha$. Two independent 2D operators
+give $(D_xT)^2/(1+S_x^2)+(D_yT)^2/(1+S_y^2)$: they differ from
+\eqref{eq:m10b} by the cross term $-2\alpha S_xS_yD_xTD_yT$, second order in
+slope, plus fourth-order corrections $S_x^2S_y^2\alpha/(1+S_x^2)$ to the
+diagonal coefficients. The relative deviation is of order $S_xS_y$
+($10^{-4}$ at $S=0.01$, 1\% at $S=0.1$), and zero when $S_xS_y=0$, that
+is, when the isopycnals tilt along one grid direction only. Two further
+consequences are \ev{proof}: path residuals are discrete $D_xT$ and $D_yT$,
+so any functional built from them alone has only $a+b\rho$ in its null
+space (for $T=\rho^2$ a residual is $c_1c_2(\rho_{b_1}-\rho_{b_2})^2$); and
+the cross term cannot add stiffness, since with positive weights $a_x$,
+$a_y$ the block $\operatorname{diag}(\sqrt a)\,G\,\operatorname{diag}(\sqrt
+a)$ lies between 0 and $\operatorname{diag}(a)$ (codex and Gemini,
+\st{checked}). codex adds a qualification \st{argument}: the inverse metric
+alone does not make the operator the surface Laplace--Beltrami operator; in
+coordinates $(x,y,\rho)$ with $J=|\partial z/\partial\rho|$ the target is
+$J^{-1}\partial_a(J\kappa G^{ab}\partial_bT)$, and $J$ is what the
+quadrature weights have to represent.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[x=1cm,y=1cm,font=\small]
+ \begin{scope}
+  \node at (2,4.65) {(a) one launch cell, two paths};
+  \fill[sig!10] (2,2) rectangle (4,4);
+  \draw[sig] (0,0) grid[step=2] (4,4);
+  \node[sig,font=\footnotesize] at (1,0.25) {$(i,j)$};
+  \node[sig,font=\footnotesize] at (3,0.25) {$(i{+}1,j)$};
+  \node[sig,font=\footnotesize] at (1,3.75) {$(i,j{+}1)$};
+  \fill[cur] (1,1) circle (2.5pt) node[below left] {$a$};
+  \draw[cur,very thick,-Stealth] (1,1) -- (2.9,1);
+  \draw[unl,very thick,-Stealth] (1,1) -- (1,2.9);
+  \node[cur,anchor=north,font=\footnotesize,align=center] at (3.0,0.95)
+     {$e_x$, $S_x$};
+  \node[unl,anchor=west,font=\footnotesize,align=left] at (1.05,2.7)
+     {$e_y$, $S_y$};
+  \draw[-Stealth] (-0.6,-0.4) -- (0.1,-0.4) node[right,font=\footnotesize] {$x$};
+  \draw[-Stealth] (-0.6,-0.4) -- (-0.6,0.3) node[above,font=\footnotesize] {$y$};
+  \node[draw,rounded corners,align=left,font=\footnotesize,anchor=north west,text width=6.2cm]
+     at (-0.6,-0.9)
+     {\textbf{route (i), $L_x+L_y$:} two squares,\\
+      $(D_xT)^2/(1+S_x^2)+(D_yT)^2/(1+S_y^2)$\\[3pt]
+      \textbf{route (ii), full form:} the cross term
+      $-2\alpha S_xS_y\,D_xT\,D_yT$ couples $e_x$ and $e_y$ (the third
+      square)};
+ \end{scope}
+ \begin{scope}[xshift=8.6cm]
+  \node at (2,4.65) {(b) the tested pairing at a density tie};
+  \draw[sig] (0,0) grid[step=2] (4,4);
+  \fill[cur] (1.55,1) circle (2.5pt);
+  \node[cur,anchor=north east] at (1.5,0.9) {$a$};
+  \fill[cur] (2.45,1) circle (2.5pt);
+  \node[cur,anchor=north west] at (2.5,0.95) {$a'$};
+  \draw[rej,thick,<->] (1.65,0.85) to[bend right=50] (2.35,0.85);
+  \node[rej,font=\footnotesize,anchor=north] at (2,0.32) {swap $x$-weights};
+  \draw[unl,very thick,-Stealth] (1.55,1) -- (1.55,2.9);
+  \draw[unl,very thick,-Stealth] (2.45,1) -- (2.45,2.9);
+  \node[unl,anchor=east,font=\footnotesize] at (1.45,2.5) {$e_y$};
+  \node[unl,anchor=west,font=\footnotesize] at (2.55,2.5) {$e_y'$};
+  \node[draw,rounded corners,align=left,font=\footnotesize,anchor=north west,text width=6.2cm]
+     at (-0.6,-0.9)
+     {$\rho_a=\rho_{a'}$: in 2D the two residuals are opposite, so their
+      squares agree and the energy is continuous. In 3D $a$ and $a'$ have
+      different $y$-paths ($e_y\ne e_y'$), so swapping $x$-weights changes
+      the cross term: a jump of about $0.026\,S^2$ in $L\dx^2$.};
+ \end{scope}
+\end{tikzpicture}
+\caption{\textbf{Schematic S8: the 3D picture, in plan view.} Squares are
+columns. (a) One launch cell $a$ in column $(i,j)$ has an $x$-path (blue,
+residual $e_x\approx\dx\,D_xT$, slope $S_x$) and a $y$-path (green,
+residual $e_y\approx\Delta y\,D_yT$, slope $S_y$). Route (i) keeps the two
+squares separate, each with its own metric; route (ii) also couples $e_x$
+and $e_y$ through the cross term of \eqref{eq:m10b}, which the full
+projector requires. (b) Why the tested discrete pairing fails: two nodes
+$a$ and $a'$ of equal density in neighbouring columns exchange their
+$x$-quadrature weights when their densities cross. Their $x$-residuals are
+opposite, but their $y$-paths go to different columns, so the cross term
+changes by a finite amount. codex's literal implementation (periodic
+$4\times4\times6$ grid) jumps by $2.6\times10^{-3}$ in the largest matrix
+entry for density perturbations from $10^{-4}$ to $10^{-10}$; the jump
+scales like $0.026\,S^2$ \st{reproduced}.}
+\label{fig:S8}
+\end{figure}
+
+\paragraph{What failed.} The lead's first discrete pairing paired the $x$-
+and $y$-path residuals of one launch cell per quadrant with a
+geometric-mean cross weight. Both models tested it and it fails in two
+ways. \emph{Continuity at density ties} (Schematic S8b): codex's literal
+implementation (both residuals and slopes consistently oriented,
+geometric-mean cross weight, four quadrants, periodic $4\times4\times6$
+grid) gives a jump in the largest matrix entry of $2.61\times10^{-3}$,
+$2.64\times10^{-3}$, $2.64\times10^{-3}$, $2.64\times10^{-3}$ for a
+density perturbation of $10^{-4}$, $10^{-6}$, $10^{-8}$, $10^{-10}$ across
+one interior tie, while the two independent 2D operators' difference falls
+in proportion ($1.5\times10^{-4}$ to $1.5\times10^{-10}$); the lead reran
+codex's script and got identical numbers \st{reproduced}. Gemini found the
+same defect independently; its own number is \st{not checked}. This is a
+finite jump in that implementation; it does not rule out a differently
+symmetrised pairing. The jump scales with the square of the slope: $2.6\times10^{-3}$, $3.2\times10^{-4}$,
+$2.9\times10^{-5}$, $3.3\times10^{-6}$, $2.9\times10^{-7}$ at largest path
+slope 0.32, 0.11, 0.032, 0.011, 0.0032, about $0.026\,S^2$
+\st{reproduced}. Gemini concluded from this that the continuity gate's
+threshold could be loosened in proportion to $S^2$; the lead rejects that:
+a gate is not passed by editing it, and a jump that is small at small slope
+is still a jump where slopes are large. \emph{Reduction to 2D}: gating a
+quadrant on both partners existing drops an $x$-path's contribution
+wherever the $y$-partner is missing (an outcrop in $y$, a coastline), and
+since $\omega$ already carries a factor $\tfrac12$ each quadrant should
+take $\tfrac12$, not $\tfrac14$; the literal candidate differs from the sum
+of the two 2D operators by 45\% of the largest matrix entry at every slope
+down to 0.003 \st{reproduced} in effect. Two further concerns are
+\st{argument}, not tested: $G_{yy}=(1+S_x^2)/(1+S_x^2+S_y^2)$ depends on
+the $x$-path's slope, so a weak layer in the $x$-neighbour influences the
+$y$-energy through a term its confidence factor does not protect (the same
+category as the round-3 end-term failure); and a geometric-mean cross
+weight vanishes like $\sqrt{\omega_x}$, continuous but not Lipschitz.
+
+\paragraph{What would be needed for the full form.} codex's preferred
+construction is a shared neutral-patch quadrature: at each common density
+quadrature point, reconstruct the participating columns, evaluate both
+directional differences and the metric on the same patch, integrate one
+$2\times2$ positive block, and scatter with the exact transpose; codex
+calls this ``a direction, not a finished discretisation'' \st{not built}.
+Gemini proposed tapering the slopes themselves,
+$\tilde S_x=\tau_xS_x$, $\tilde S_y=\tau_yS_y$ ($\tau$ the path's blend
+factor), with the block $\operatorname{diag}(\sqrt\tau)\,G(\tilde S_x,\tilde
+S_y)\,\operatorname{diag}(\sqrt\tau)$ \st{argument} (bounds \st{checked};
+construction \st{not built}, not tested; it does not cure the tie
+discontinuity). For per-direction $\kappa$, Gemini's example
+($\kappa_y=0$, $S_x=0$, $S_y=2$) shows that the congruence
+$D_\kappa^{1/2}GD_\kappa^{1/2}$ gives $\kappa_x(\partial_xT)^2$ at full
+strength, while a separate third square with $\kappa_c=0$ gives a fifth of
+it \st{checked}; codex advises starting with scalar $\kappa$. For a
+nonlinear equation of state, Gemini warns that the merged node list needs
+one total ordering of both columns' nodes, so each pair must use a density
+referenced to a depth common to the pair \st{argument}. Gates a 3D
+prototype would need beyond the 2D set (codex's list, which the lead
+accepts): a tensor and orientation oracle; joint continuity and
+conditioning on the whole block; structure and spectrum with the cross term
+and the blend; and 3D solution convergence against a continuum oracle.
+Gemini adds a land-mask and per-direction-$\kappa$ gate and a two-pass
+halo gate (with a cross term one pass has a $3\times3$ horizontal stencil
+including diagonals) \st{argument}.
+
+\paragraph{Gemini's objection to its own position, which the lead takes
+seriously.} At ocean aspect ratios the physical slope is $S=r\dz/\dx$,
+about $10^{-2}$ even when $r=10$. Then $1-\alpha$ is about $10^{-4}$ and the
+whole third square is of relative size $S^2$. Two independent 2D operators
+would agree with the full form to better than 1\% everywhere except where
+slopes are steep, which is where the blend switches the neutral part off
+anyway \st{checked} (algebra, M10).
+
+\paragraph{The options.} (i) \emph{$L_x+L_y$, no third square.} Every
+property proved or gated in 2D carries over unchanged, because each
+direction is the 2D prototype on its own column pairs: symmetry,
+dissipation, conservation, the $\rho$ null vector, continuity, the blend's
+conditioning; the eigenvalue is at most the sum of the two directional
+ones. What is given up: the operator is not the exact projector; it
+deviates by a relative $S_xS_y$, and is exact when the isopycnals tilt
+along one grid direction. This is the structure of the legacy operator
+(separate $x$ and $y$ fluxes, no third square), with its locality removed.
+(ii) \emph{The full form, via a 3D Python prototype.} The continuum target
+and a stability bound are settled; the first discrete pairing fails
+continuity and reduction to 2D; a correct pairing probably needs a
+quadrature shared by more columns (codex) and tapered slopes (Gemini).
+Open-ended design work. (iii) \emph{Straight to Fortran with a third
+square}: ruled out by what this round found in an hour.
+
+\paragraph{What each model said, and where they differ.} codex: the
+continuum form is right, the lead's discrete pairing is not; build a
+Python prototype before Fortran (high confidence). Gemini endorses the
+path-residual form and the Python route, found the same continuity failure
+independently, and questions whether the third square is needed at all.
+
+\paragraph{The lead's recommendation} (changed by the round). Route (i) as
+the baseline, with the deviation recorded as a stated limit and one
+measurement to support it, the distribution of $\theta^2S^2$ in a real
+configuration (for example the Santa Rosa Ridge or BJET output); route (ii)
+deferred until that measurement or a steep-front case says it is needed.
+This follows from the September finding that the regime that defeats the
+legacy operator is large $r$, not large $S$. Confidence: 75\%. It is the
+PI's call, because it changes what ``exact Redi'' means for this program:
+exact along each grid direction, with a second-order-in-slope cross term
+omitted.
+
+\paragraph{The cheapest test.} Gemini: compute $\theta^2S^2$ on a snapshot
+of the steepest target configuration; if it is below about 0.02
+everywhere, the third square is not worth its stencil. codex's cheapest
+tests for route (ii): the density-tie test (done; it fails), then one
+weak-$x$/strong-$y$ sensitivity test, both tiny matrix tests.
+
+%----------------------------------------------------------------------
+\subsection{Decision 4 and the untested premise}
+
+\paragraph{The question.} Should step A, a 2D test of advection plus this
+operator, go ahead before any 3D or Fortran work?
+
+\paragraph{Why it is asked: the premise has not been tested.} The operator
+exists to replace the dissipative part of upstream-biased advection (record
+N4). Every gate tests $L$ alone, or the biharmonic resolvent; none tests the
+operator together with advection and time stepping. Whether damping only
+the along-neutral part of the centred advection's noise is enough is listed
+in the record (Section 9.4) as a hard part not yet decided. It is
+\ev{untested}.
+
+\paragraph{The picture.} Figure~\ref{fig:nullmode}.
+
+\paragraph{The mathematics} (\file{math\_supplement.md} M11, \ev{proof}).
+On a uniform grid with planar isopycnals and grid slope ratio $r\ge1$, the
+field
+\begin{equation}
+T_{i,k}=\cos(\pi i-\pi k/r)
+\label{eq:nullmode}
+\end{equation}
+is a function of $\rho$ alone ($\rho$ is proportional to $ri-k$), so it is
+constant on isopycnals, and it changes sign from each column to the next
+along every sigma level: a $2\dx$ pattern, where centred advection has zero
+phase speed. At integer $r$ every path lands on a node and $e_p=0$ exactly;
+at non-integer $r$, $e_p$ is the linear-interpolation error of a cosine
+over one cell, which is small. So the nonlocal biharmonic leaves such a
+pattern essentially undamped whenever its vertical wavelength is $2r$
+levels and its phase lines follow the isopycnals. In the continuum, the
+biharmonic's symbol is $-\kappa^2(k^{\mathsf T}Pk)^2$, which vanishes for
+wavevectors normal to the neutral surface \st{checked}. For $r<1$ the
+mode's vertical wavelength is below two levels and it does not exist on
+the grid. The legacy operator with its limiter damps the same mode at the
+full along-sigma rate for $r\ge2$. codex draws the general conclusion:
+exact neutrality and uniform control of every horizontally rough mode are
+incompatible in the interior, whatever the end cap or blend.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.95\textwidth]{figs/fig_null_mode.pdf}
+\caption{\textbf{The untested premise: a grid-scale mode the operator
+cannot damp.} Uniform grid, planar isopycnals of grid slope ratio $r$.
+(a) The field $T_{i,k}=\cos(\pi i-\pi k/r)$ at $r=4$ (eight columns,
+$N=32$), with isopycnals: it alternates in sign from column to column along
+every sigma level and is constant along each isopycnal. (b) Its biharmonic
+damping relative to along-sigma diffusion,
+$\|L(LT)\|_V/\|\Lsig(\Lsig T)\|_V$ over interior rows, against $r$ from 1
+to 12 in steps of 1/8. Nonlocal stencil (blue): roundoff at integer $r$,
+$3.9\times10^{-3}$ at $r=1.5$, $8.3\times10^{-5}$ at 2.5,
+$8.9\times10^{-10}$ at 10.5. Switching triads with the legacy limiter
+(vermillion): 0.19 at $r=1.5$ and 1.00 for every $r\ge2$, the full
+along-sigma rate.}
+\label{fig:nullmode}
+\end{figure}
+
+\paragraph{What was measured.} The ratio in Figure~\ref{fig:nullmode}b is
+roundoff at integer $r$, $3.9\times10^{-3}$ at $r=1.5$, $8\times10^{-5}$ at
+$r=2.5$ and $9\times10^{-10}$ at $r=10.5$; the legacy operator damps it at
+ratio 1.00 for every $r\ge2$ \st{reproduced}. This is by design: an exactly
+neutral operator must leave $f(\rho)$ alone. It shows that part of what was
+measured as the legacy operator's ``leakage'' was also its noise control
+for this family of modes. Only modes with vertical wavelength near $2r$
+levels, aligned with the isopycnals, escape; a $2\dx$ pattern that is
+uniform in the vertical is damped at full strength.
+
+\paragraph{The active-tracer corollary} (M2 read the other way,
+\st{checked}). With a linear equation of state and one active tracer, $T$ is
+a linear function of $\rho$, so $LT=0$ exactly wherever $\theta=1$: the
+operator applies no dissipation at all to the active tracer in stratified
+water. With two active tracers it damps their density-compensated part
+(spice) and not density. The same is true of any exactly isoneutral
+operator, including the legacy one where its limiter does not act; the
+difference is that the legacy limiter acts almost everywhere on a sigma
+grid ($r>2$), and the new operator's never does. Whether the momentum
+equations then control grid-scale noise in the density field is not
+something the prototype can answer.
+
+\paragraph{A hidden 3D choice} (codex, \st{checked} algebra). On flat
+surfaces $L=\kappa_x\partial_{xx}+\kappa_y\partial_{yy}$ gives $-L^2$ a
+mixed term $-2\kappa_x\kappa_y\partial_{xxyy}$ that the sum of the two
+directional upstream dissipations does not have (twice the damping at equal
+wavenumbers and coefficients). The legacy kernel already squares the sum:
+\file{src/step3d\_t\_ISO.F:471} forms one LapT from the divergence of both
+the $x$- and $y$-fluxes, and the second pass (lines 544--603)
+differentiates it in $x$ and in $y$ (\st{checked} in the code by the lead).
+So the mixed term is inherited, not introduced; nobody has stated it as a
+target, and a flat-grid Fourier gate would distinguish the two.
+
+\paragraph{What each model said.} codex: specify which unresolved modes
+must be damped; the gates establish an upper bound on damping and the
+protection of selected smooth fields, and a numerical stabiliser also
+needs evidence about the modes it barely damps. Its objection to its own
+reframing: an undamped $f(\rho)$ structure may be exactly the water-mass
+structure rotation is meant to preserve, so the requirement should be
+mode-specific, not a sigma floor everywhere. Its cheapest decisive test:
+the amplification factor of the actual advection--diffusion time step for
+frozen planar configurations, including nearly neutral-normal modes; then
+two small transport cases (the moving mixed-layer front; the
+outcrop-localised perturbation) against the original upstream scheme,
+recording small-scale variance, tracer extrema and density modification.
+Gemini made the premise concrete with the mode above. Its suggested probe
+in the model, a temperature-only case with the legacy limiter raised far
+above 2, the lead does not adopt as stated: unlimited local triads are
+stiff and inaccurate at large $r$, so a bad outcome would not be
+attributable. Gemini's own advection-test numbers are \st{not checked} and
+are not quoted.
+
+\paragraph{The lead's recommendation.} Yes: step A goes ahead before any
+3D or Fortran work. The synthesis gives no confidence figure for this
+decision. Step A tests the passive part of the premise; the active-density
+part needs momentum and is step C.
+
+%----------------------------------------------------------------------
+\subsection{The revised plan}
+
+Before the outside-model round the next step was ``a 3D Python prototype of
+the corner term''. The lead's recommendation after it:
+
+\paragraph{Step A (2D, small, in the existing prototype): advection plus
+this operator.} Centred fourth-order advection (third-order upstream with
+its dissipation removed) plus the biharmonic, with the model's time
+stepping; reference: third-order upstream itself. Cases: (1) frozen planar
+configurations, amplification by mode, including the mode of
+Figure~\ref{fig:nullmode}; (2) a translating mixed-layer front, with the
+three sigma-weight rules (Decision 1); (3) a perturbation on the zero-row
+cells of a surface outcrop and of the warm filament, with zero flux and
+with a surface-only fallback (Decision 2). Record small-scale variance,
+tracer extrema and the change of the background density. What it cannot
+answer: the active-density question, which needs momentum.
+
+\paragraph{Step B: go to 3D as $L_x+L_y$} (route (i)), if the PI accepts
+the omitted cross term. The Python prototype then serves as a
+line-by-line oracle for the Fortran in each direction; the 3D-specific
+checks are the land mask, the halo, and the size of the omitted term at 45
+degrees. A third square (route (ii)) is deferred, with its two known
+failure modes recorded.
+
+\paragraph{Step C (in the model): the active-tracer premise.} A twin
+experiment, legacy against new operator, on an existing case, looking at
+grid-scale noise in density. This is the first point at which the premise
+raised by both models is actually tested.
+
+%======================================================================
+\section{How the design was reached: dead ends and review scars}
+
+\subsection{The gate discipline}
+
+The rule in \file{test\_gates.py}: thresholds are predictions from
+analysis, not fits; a failing gate is a finding; no threshold is edited to
+make a gate pass. G1--G8 (structure, eigenvalue against $r$, exactness,
+equality with triads, leakage, sloping bottom, eigenvalue against
+contrast, planar convergence) were written before the first run. G9--G13
+were each added when something showed a hole (a mutation test, a review),
+with thresholds fixed before their first run. G14 pins limits and is the
+one gate whose thresholds were written after its numbers were seen. G15
+was written before the blend existed. No threshold was changed. Harness
+repairs, all recorded: two tolerances in G11 (a cross-check that divided by
+zero for a neutral tracer, and a linear solve that needed iterative
+refinement); G14's first run (a ``no crossing'' band in local $r$ that
+recurs near the bottom, where the cells thin again); G15(g)'s first run
+(Section~7.4); and a round-5 G14 row that printed NaN because the top cell
+of the lighter column has no partner, so its reference row is zero.
+
+\subsection{The three gate failures that changed the design}
+
+\begin{enumerate}
+\item \emph{G9 on its first run} (convergence on curved isopycnals over a
+sloping stretched grid) rejected both launch-cell weights and led to the
+merged-node trapezoid rule (Section~4.1). G9 had been added because a
+mutation test showed that nothing but the loop-against-matrix comparison
+could see a wrong $\alpha$ geometry on a sloping grid.
+\item \emph{G7's ROMS check on its first run} gave 4.70 against a predicted
+4.2 and led to $\gamma$ (Section~4.3).
+\item \emph{G13 when $\gamma$ was first added as a launch-only factor}
+failed with a jump of 0.08 and led to the launch/landing mean and to the
+symmetry rule (Section~4.5).
+\end{enumerate}
+
+\subsection{The five review rounds}
+
+Each round was an adversarial review by codex at maximum effort, working
+from a self-contained brief. Every finding was reproduced before anything
+was changed; none was rejected. Table~\ref{tab:rounds} lists what each
+round found, what was changed, and what the lead had believed that turned
+out wrong.
+
+\begin{table}[htbp]
+\centering
+\scriptsize
+\begin{tabular}{p{0.06\textwidth}p{0.32\textwidth}p{0.22\textwidth}p{0.27\textwidth}}
+\toprule
+round & what it found & what was changed & what the lead had believed\\
+\midrule
+1 (first prototype) & composite $-L(LT)$ pointwise inconsistent (jitter
+example $\pm0.5$); one thin cell gives eigenvalue $1+1/\delta$; jumps of
+0.25--0.48 at end-node range entry and 0.42 at density crossings with
+launch-level $\kappa$; no convergence on alternating layers; all ten gates
+pass with $\kappa$ ignored; N1 disconnects columns of depth 1 and 8 at
+$N=4$; leakage ratio not absolute; unknown weight names silently treated
+as launch & G11, G12, G13 added; $\kappa$ rule N3a; end term v2; $\gamma$;
+limits stated; absolute leakage printed & that the nonlocal stencil is
+``identical to switching triads for $r\le1$, far less leakage above''
+(needs $\alpha=1$, uniform stratification, interior rows; no advantage just
+above $r=1$); that the end term jumped only at range entry; the
+second-pass non-convergence was unexplained\\
+2 (the three changes) & first order at node crossings; G13 passed by a
+weight that jumps at a coefficient threshold; weak layers ill-conditioned
+(entries change 93--97\%); three wordings & G14 added; G13 random paths;
+wordings corrected & ``second order on smooth stretched grids''; G9's 1.80
+read as ``between 1 and 2, fine''; ``exactly 4'', ``identical to
+triads'', ``advantage grows with $r$''\\
+3 (the blend) & end-term cap $D_c$ non-local: jump 1.8--6.8 and 1/step
+sensitivity; $\theta^2$ passed G15; integer density gave another operator;
+a depth helper picked the wrong end of a neutral stretch; blend eigenvalue
+4.67--4.87; leak at stratified/mixed faces; 31 of 480 cells without flux &
+$D_c\to d_{\rm in}$ (v3); G15(h), (i), integer check; bound of 4.4
+withdrawn & ``every sensitive sublayer is bounded by damped nodes''; in the
+reviewer's words, ``the assumption that damping each path also controls
+every density dependency of its weight''\\
+4 (the round-3 fix) & the fix broke the stiffness bound: eigenvalue 38.4
+(32.9 blended); sensitivity constant 28--97 & receiving cap $h_{\rm rec}$
+(v4); G7 case and 240-case search & that $D_c$ only made the weight vanish
+at overlap loss; it had also bounded the end weight by the receiving
+side\\
+5 (the end term alone) & no first-rank defect; stiffness 4.99 and 8.07
+from about 62{,}000 search steps; a doubled cap passed four gates; the cost
+of the cap & G7 doubled-cap case; G14 second part; $\theta_b=0$ handled &
+that its own searches (3.85, 5.73) had found the worst case\\
+\bottomrule
+\end{tabular}
+\caption{\textbf{The five review rounds} (record 9.5--9.6, lab notebook).
+Eigenvalues in units of $\kappa/\dx^2$. Gate names: G7 eigenvalue bounds;
+G11 biharmonic resolvent; G12 coefficient oracle; G13 continuity; G14
+pinned limits; G15 blend. v2--v4: versions of the end term
+(Table~\ref{tab:endhistory}).}
+\label{tab:rounds}
+\end{table}
+
+\subsection{Other wrong turns}
+
+\begin{itemize}
+\item \emph{The second-pass mystery.} After the first session, G9's report
+line showed $L(LT)-L(\text{exact})$ at 5--15\% of $L(\text{exact})$, not
+decreasing with resolution. Diagnostics the same day showed that it was not
+the harmonic mean (an arithmetic mean gave the same numbers to two
+digits), that it was not new (switching triads were twice as bad), and that
+the trigger was stratification varying in $x$. The cause was found only by
+review round 1, and the answer was the resolvent bound
+(Section~6.6).
+\item \emph{The blend's mean.} The lead's first idea for the blend factor
+was the mean of launch and landing $\theta$, by analogy with $\kappa$ and
+$\gamma$. It is wrong: a well-stratified launch cell landing in a mixed
+layer keeps weight $\tfrac12$ and all of the 1/step sensitivity.
+\item \emph{A factor the lead expected to need, and did not.} The
+trapezoid weight $\omega$ is itself sensitive wherever a sublayer lies in a
+weak bracket; every node bounding such a sublayer is either a node of that
+bracket ($\theta$ small) or a node of the other column landing in it
+(landing $\theta$ small), so the same factor covers it.
+\item \emph{Exactly neutral stretches.} The depth of a density in a column
+jumps by the stretch's thickness; measuring a sublayer as the thickness of
+the open density interval made everything a one-sided limit of the stable
+case.
+\item \emph{G15(g)'s first run.} The gate took the far half of a column as
+``well stratified'', but with a critical gradient the thick deep cells of
+a stretched grid are weakly stratified themselves.
+\end{itemize}
+
+\subsection{The lessons}
+
+\begin{itemize}
+\item A number that passes its threshold but is not the number predicted is
+a finding (G9's 1.80; the lab notebook calls this the same lesson as in
+September).
+\item A continuity gate written for one factor caught the next one ($\kappa$,
+then $\gamma$).
+\item Before removing a term, find out everything it does ($D_c$).
+\item A part of the design that is not derived from a principle needs all
+of its required properties gated together: each form of the end term
+satisfied the property in mind and broke one that was not.
+\item Damping a path does not control every density dependency of its
+weight; locality has to be checked separately.
+\item The September lesson still applies: the two questions that found
+almost everything were ``what are the units?'' and ``how big can this term
+be?''. The July review had verified code against spec and never the spec
+against units or magnitudes.
+\item Reviewer output is a list of hypotheses. Every finding of the five
+rounds was reproduced before anything changed, and in the outside-model
+round only reproduced or checked claims are used as results.
+\end{itemize}
+
+%======================================================================
+\section{What has not been done}
+
+\begin{itemize}
+\item No 3D operator: neither $L_x+L_y$ nor any third square.
+\item No time stepping in the prototype: only eigenvalues and resolvent
+problems were computed; the time-dependent runs are the reviewer's. The
+explicit time-step limit was not run.
+\item No test with advection (step A) and no test of the active-tracer
+premise (step C).
+\item No nonlinear equation of state, no neutral (as opposed to in-situ)
+density search, no land mask, no MPI halo treatment, no Fortran, no
+estimate of the cost of one vertical search per face per level per pass.
+\item The half-budget rule recommended for Decision 1 has no gate and no
+search; codex's $s_\eta$ family and both no-partner fallbacks are not
+built.
+\item The critical $N^2$ of the blend and the legacy depth taper are
+undecided (Fortran stage).
+\item Whether to port the two September symmetry fixes (findings 4 and 5)
+into the legacy \texttt{ADV\_ISONEUTRAL} kernel is open, not decided.
+\item Whether switching triads show the same first-order error at node
+crossings is inferred, not tested.
+\item The body of Marques et al.\ (2023) and the proof in Beckers et al.\
+(1998) have not been read.
+\end{itemize}
+
+%======================================================================
+\appendix
+\section{File map and how to rerun}
+
+All paths are under \file{/home/kaushiks/new/0528/ucla-roms/}.
+
+\begin{center}
+\footnotesize
+\begin{tabular}{p{0.45\textwidth}p{0.47\textwidth}}
+\toprule
+file & contents\\
+\midrule
+\file{Isoneutral\_Redi.md}, Section 9 & the design record\\
+\file{Work/REDI\_NONLOCAL/TODO.md} & lab notebook, dead ends\\
+\file{Work/REDI\_NONLOCAL/proto2d/redi2d.py} & the prototype: matrix form,
+loop flux form, triad and along-sigma comparison operators\\
+\file{Work/REDI\_NONLOCAL/proto2d/test\_gates.py} & gates G1--G15\\
+\file{Work/REDI\_NONLOCAL/proto2d/mutation\_test.py} & broken variants\\
+\file{Work/REDI\_NONLOCAL/notes/math\_supplement.md} & derivations M1--M11\\
+\file{Work/REDI\_NONLOCAL/notes/make\_figs.py},
+\file{notes/figs/manifest.txt} & the thirteen figures and their numbers\\
+\file{Work/REDI\_NONLOCAL/notes/confer\_synthesis.md} & adjudicated
+outside-model round\\
+\file{Work/REDI\_NONLOCAL/review/} \file{2026-11-15\_codex\_round1/} to \file{round5/} &
+the five review rounds\\
+\file{Work/REDI\_NONLOCAL/review/2026-11-16\_confer/} & outside-model
+round: brief, raw answers, the lead's check scripts\\
+\file{Work/REDI\_NONLOCAL/lit/} & literature pass and citation audit\\
+\file{slides/redi\_reassessment.pdf} & the September reassessment\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\paragraph{Gates.} From \file{Work/REDI\_NONLOCAL/proto2d}:
+\begin{verbatim}
+/home/kaushiks/anaconda3/bin/python test_gates.py
+\end{verbatim}
+All fifteen take about six minutes.
+
+\paragraph{Mutation test.} From the same directory:
+\verb|python mutation_test.py $PWD|.
+
+\paragraph{Figures.} From \file{Work/REDI\_NONLOCAL/notes}:
+\begin{verbatim}
+OMP_NUM_THREADS=8 /home/kaushiks/anaconda3/bin/python \
+    make_figs.py [name ...]
+\end{verbatim}
+With no names it makes all thirteen figures and rewrites
+\file{figs/manifest.txt}; with names it writes
+\file{figs/manifest\_partial.txt}.
+
+\paragraph{Outside-model checks.} \file{verify\_codex.py},
+\file{verify\_gemini.py}, \file{codex\_3d\_tie\_test.py} and
+\file{verify\_3d\_slope\_scaling.py} in
+\file{review/2026-11-16\_confer/}.
+\end{document}

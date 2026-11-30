@@ -1,0 +1,613 @@
+\documentclass[11pt]{article}
+\usepackage[margin=0.92in]{geometry}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,decorations.pathreplacing,calc,patterns,backgrounds}
+\usepackage{caption}
+\usepackage[hidelinks]{hyperref}
+
+\captionsetup{font=small,labelfont=bf,skip=6pt}
+\setlength{\parskip}{4pt}
+\setlength{\parindent}{0pt}
+\setlength{\emergencystretch}{2em}
+
+\renewcommand{\topfraction}{0.92}
+\renewcommand{\bottomfraction}{0.85}
+\renewcommand{\textfraction}{0.08}
+\renewcommand{\floatpagefraction}{0.75}
+
+% House Okabe-Ito palette matching nonlocal_redi_review.tex
+\definecolor{cur}{HTML}{0072B2}   % blue: nonlocal operator / true path
+\definecolor{rej}{HTML}{D55E00}   % vermillion: local triad extrapolation
+\definecolor{unl}{HTML}{009E73}   % teal: neutral/balance highlight
+\definecolor{sig}{HTML}{7F7F7F}   % grey: sigma grid
+\definecolor{curlt}{HTML}{E6F2FA} % pale blue fill
+\definecolor{rejlt}{HTML}{FDECE2} % pale vermillion fill
+\definecolor{siglt}{HTML}{F2F2F2} % pale grey fill
+\definecolor{unllt}{HTML}{E6F5F0} % pale teal fill
+
+\newcommand{\dx}{\Delta x}
+\newcommand{\dy}{\Delta y}
+\newcommand{\dz}{\Delta z}
+\newcommand{\Hz}{H_z}
+\newcommand{\file}[1]{\texttt{#1}}
+\newcommand{\Tstar}{T_*}
+
+\title{\textbf{The Nonlocal Isoneutral Operator\\from a Finite-Volume Viewpoint}}
+\author{Pedagogical companion to \file{Isoneutral\_Redi.md} (\S9) and \file{redi2d.py}}
+\date{30 November 2026}
+
+\begin{document}
+\maketitle
+
+\noindent
+\fcolorbox{cur!50}{curlt}{%
+  \parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule}{%
+    \textbf{Goal of this note.} Derive the nonlocal neutral diffusion operator
+    \emph{forward} from the continuum finite-volume balance
+    $\partial_t T = -\nabla\cdot\mathbf{J} = \nabla\cdot(\kappa\,\mathbf{P}\nabla T)$,
+    using only standard cell-face fluxes $(F^x, F^z)$ across C-grid walls, discrete
+    integration by parts, and face areas. Nothing in the operator is mysterious once
+    it is written as an ordinary finite-volume flux divergence.%
+  }%
+}
+
+\section{From the continuum Redi flux to the finite grid}
+
+In two dimensions $(x,z)$ on terrain-following $\sigma$-coordinates, the exact Redi
+diffusive flux vector $\mathbf{J} = (J^x, J^z)$ points along the local isopycnal
+with slope $S_\sigma$ relative to the $\sigma$-surface:
+\begin{equation}
+  J^x = -\kappa\,\alpha\,\left.\frac{\partial T}{\partial x}\right|_\rho,
+  \qquad
+  J^z = S_\sigma\,J^x,
+  \qquad
+  \alpha = \frac{1}{1 + S^2},
+  \label{eq:continuum}
+\end{equation}
+where $S$ is the physical (geopotential) isopycnal slope. Because grid columns store
+$T$ on $\sigma$-levels rather than density levels, the continuum chain rule expresses
+the along-isopycnal gradient in terms of the $\sigma$-coordinate derivatives:
+\begin{equation}
+  \left.\frac{\partial T}{\partial x}\right|_\rho
+  = \left.\frac{\partial T}{\partial x}\right|_\sigma
+    + S_\sigma\,\frac{\partial T}{\partial z}.
+  \label{eq:chainrule}
+\end{equation}
+
+Now look at what \eqref{eq:chainrule} actually computes on a finite grid between
+column $A$ and its immediate neighbour column $B$, starting from cell $(A,k)$ with
+density $\rho_a$. Let $r = S_\sigma\,\dx/\dz$ be the number of $\sigma$-levels the
+isopycnal climbs across one horizontal grid spacing $\dx$. Discretizing
+\eqref{eq:chainrule} with the adjacent vertical difference $(k, k+1)$ in column $B$
+gives
+\begin{equation}
+  \frac{T_{B,k} - T_{A,k}}{\dx}
+  + S_\sigma\,\frac{T_{B,k+1} - T_{B,k}}{\dz}
+  \;=\;
+  \frac{\bigl[(1 - r)\,T_{B,k} + r\,T_{B,k+1}\bigr] - T_{A,k}}{\dx}.
+  \label{eq:triad_rewrite}
+\end{equation}
+Read the bracketed expression carefully: \textbf{the discrete chain rule is simply a
+linear estimate of $T$ in column $B$ at the landing height of the isopycnal
+$\rho = \rho_a$.}
+
+\begin{itemize}\setlength\itemsep{2pt}
+  \item \textbf{Small cell-slope ratio ($r \le 1$).} The isopycnal lands between
+    levels $k$ and $k+1$ (Figure~\ref{fig:extrap}a). The weights $(1-r,\,r)$
+    both lie in $[0,1]$, so \eqref{eq:triad_rewrite} is linear \emph{interpolation}
+    within the true bracketing cells.
+  \item \textbf{Large cell-slope ratio ($r > 1$).} Over a sloping bottom or across a
+    front, an isopycnal routinely climbs several $\sigma$-levels in one $\dx$
+    (Figure~\ref{fig:extrap}b, drawn for $r = 2.6$). Because a local triad is
+    restricted to $(k, k+1)$, equation \eqref{eq:triad_rewrite} becomes a
+    \emph{first-order Taylor extrapolation} across $2.6$ levels:
+    $T_{\text{est}}^{\text{local}} = -1.6\,T_{B,k} + 2.6\,T_{B,k+1}$. At $r = 10$,
+    the weights are $-9$ and $+10$. This causes three failures at once:
+    (i)~explicit biharmonic stiffness grows like $(1+r)^4$;
+    (ii)~truncation error grows like $(r\,\dz)^2 T_{zz}$;
+    (iii)~clipping $r \le 2$ to contain (i)--(ii) rotates the flux away from the
+    isopycnal, creating diapycnal leakage.
+\end{itemize}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[font=\small, scale=0.92]
+  % ===== LEFT PANEL: r = 0.4 =====
+  \begin{scope}[shift={(0,0)}]
+    \node[font=\small\bfseries, align=center] at (2.2, 4.15)
+      {(a) $r = 0.4 \le 1$: interpolation};
+    % Columns A and B
+    \foreach \x/\col in {0.8/A, 3.6/B}{
+      \foreach \k in {0,1,2,3}{
+        \draw[sig!70, fill=siglt] (\x-0.52,\k-0.46) rectangle (\x+0.52,\k+0.46);
+        \fill[black!75] (\x,\k) circle (1.6pt);
+      }
+      \node[below, font=\footnotesize] at (\x,-0.58) {Col $\col$};
+    }
+    % Level labels to the right of Col B
+    \foreach \k/\lbl in {0/$k$, 1/$k{+}1$, 2/$k{+}2$, 3/$k{+}3$}{
+      \node[right, font=\footnotesize, sig!80!black] at (4.18,\k) {\lbl};
+    }
+    % Highlight launch cell (A,k)
+    \draw[cur, thick, fill=curlt] (0.28,-0.46) rectangle (1.32,0.46);
+    \fill[cur] (0.8,0) circle (2.5pt);
+    \node[left, cur, font=\footnotesize] at (0.22,0) {$(A,k)$};
+    % Isopycnal line
+    \draw[cur, very thick, dashed] (0.8,0) -- (3.6,0.4);
+    \node[cur, font=\large] at (3.6,0.4) {$\star$};
+    % Bracket (k, k+1)
+    \draw[cur, line width=2.2pt] (2.92,0) -- (2.92,1);
+    \fill[cur] (2.92,0) circle (1.8pt) (2.92,1) circle (1.8pt);
+    % Annotation well below Col A / Col B
+    \node[align=center, font=\footnotesize, cur] at (2.2,-1.52)
+      {Local triad $=$ nonlocal path\\
+       bracket $(k,\,k{+}1)$, weights $(0.6,\,0.4)$};
+  \end{scope}
+
+  % Subtle vertical separator
+  \draw[sig!35, thin] (5.55,-1.95) -- (5.55,4.45);
+
+  % ===== RIGHT PANEL: r = 2.6 =====
+  \begin{scope}[shift={(6.8,0)}]
+    \node[font=\small\bfseries, align=center] at (2.55, 4.15)
+      {(b) $r = 2.6 > 1$: extrap.\ vs.\ nonlocal};
+    % Columns A and B
+    \foreach \x/\col in {0.8/A, 3.8/B}{
+      \foreach \k in {0,1,2,3}{
+        \draw[sig!70, fill=siglt] (\x-0.52,\k-0.46) rectangle (\x+0.52,\k+0.46);
+        \fill[black!75] (\x,\k) circle (1.6pt);
+      }
+      \node[below, font=\footnotesize] at (\x,-0.58) {Col $\col$};
+    }
+    % Level labels to the right of Col B
+    \foreach \k/\lbl in {0/$k$, 1/$k{+}1$, 2/$k{+}2$, 3/$k{+}3$}{
+      \node[right, font=\footnotesize, sig!80!black] at (4.38,\k) {\lbl};
+    }
+    % Highlight launch cell (A,k)
+    \draw[cur, thick, fill=curlt] (0.28,-0.46) rectangle (1.32,0.46);
+    \fill[cur] (0.8,0) circle (2.5pt);
+    \node[left, cur, font=\footnotesize] at (0.22,0) {$(A,k)$};
+    % True tilted isopycnal
+    \draw[cur, very thick, dashed] (0.8,0) -- (3.8,2.6);
+    \node[cur, font=\large] at (3.8,2.6) {$\star$};
+    \node[above left, cur, font=\scriptsize, fill=white, inner sep=1pt]
+      at (3.55,2.78) {$\rho = \rho_a$};
+    % Local triad bracket (k, k+1) + extrapolation arrow cleanly to left of Col B
+    \draw[rej, line width=2.2pt] (3.08,0) -- (3.08,1);
+    \fill[rej] (3.08,0) circle (1.8pt) (3.08,1) circle (1.8pt);
+    \draw[rej, thick, dotted, -{Stealth[length=5pt]}] (3.08,1.02) -- (3.08,2.6);
+    \node[left, rej, font=\scriptsize, align=right, fill=white, inner sep=1pt]
+      at (2.98,1.15) {local\\extrap.};
+    % Nonlocal bracket (k+2, k+3) placed cleanly to the right of level labels
+    \draw[cur, line width=2.2pt] (5.38,2) -- (5.38,3);
+    \fill[cur] (5.38,2) circle (1.8pt) (5.38,3) circle (1.8pt);
+    \node[right, cur, font=\scriptsize, align=left] at (5.46,2.5)
+      {nonlocal\\bracket\\$(b_1,b_2)$};
+    % Annotations cleanly spaced below Col A / Col B
+    \node[align=center, font=\footnotesize, rej] at (2.45,-1.32)
+      {Local triad $(k,\,k{+}1)$: weights $(-1.6,\,+2.6)$};
+    \node[align=center, font=\footnotesize, cur] at (2.45,-1.78)
+      {Nonlocal path $(k{+}2,\,k{+}3)$: weights $(0.4,\,0.6)$};
+  \end{scope}
+\end{tikzpicture}
+\caption{\textbf{Why the local chain rule breaks when $r > 1$.}
+  (a)~For $r \le 1$, the isopycnal $\rho = \rho_a$ lands between levels $k$ and $k+1$
+  in column $B$, so the discrete chain rule \eqref{eq:triad_rewrite} is already linear
+  interpolation.
+  (b)~For $r = 2.6$, the local triad still differentiates only $(k,k+1)$ and
+  extrapolates $2.6$ levels upward with weights $(-1.6,+2.6)$. The nonlocal stencil
+  instead locates the actual bracketing levels $(b_1,b_2) = (k+2,k+3)$ in column $B$
+  and interpolates there with bounded weights $c_1,c_2 \in [0,1]$.}
+\label{fig:extrap}
+\end{figure}
+
+\textbf{What ``nonlocal'' means (and does not mean).}
+The operator is \emph{strictly local horizontally}: one Laplacian pass connects column
+$i$ only to $i\pm 1$ (and the biharmonic only to $i\pm 2$, staying inside the 2-point
+MPI halo). It is nonlocal \emph{only in the vertical index $k$}: instead of
+extrapolating from $(k,k+1)$, we search column $B$ for the levels $(b_1, b_2)$ with
+$b_2 = b_1 + 1$ that bracket $\rho_a$, set
+\begin{equation}
+  c_1\,\rho_{B,b_1} + c_2\,\rho_{B,b_2} = \rho_a,
+  \qquad c_1 + c_2 = 1,
+  \qquad c_1, c_2 \in [0,1],
+  \label{eq:weights}
+\end{equation}
+and evaluate the along-isopycnal difference directly between $(A,k)$ and that landing
+point:
+\begin{equation}
+  \Tstar = c_1 T_{B,b_1} + c_2 T_{B,b_2},
+  \qquad
+  F_p = \kappa_p\,\alpha_p\,\omega_p\,\frac{T_{A,k} - \Tstar}{\dx}.
+  \label{eq:flux}
+\end{equation}
+Here $F_p > 0$ is the downgradient tracer flux (units: tracer$\times$area/time, per
+unit $\dy$) flowing \emph{from column $A$ to column $B$}, and $\omega_p$ is the
+effective vertical thickness of this isopycnal slice (Section~\ref{sec:area}).
+
+\section{Standard finite-volume cell-face fluxes \texorpdfstring{$(F^x, F^z)$}{(Fx, Fz)}}
+\label{sec:fv}
+
+At first sight, exchanging tracer between $(A,k)$ and $(B,b_1),(B,b_2)$ can look like
+an action-at-a-distance jump rather than a finite-volume flux divergence across cell
+walls. In fact, it is \textbf{identically a standard C-grid finite-volume divergence}
+\begin{equation}
+  \frac{\partial(V_{i,k} T_{i,k})}{\partial t}
+  = -\bigl(F^x_{i+\frac12,k} - F^x_{i-\frac12,k}\bigr)
+    -\bigl(F^z_{i,k+\frac12} - F^z_{i,k-\frac12}\bigr)
+  \label{eq:fv_div}
+\end{equation}
+through the ordinary $u$-faces and $w$-faces, with zero vertical flux through the
+surface and seafloor.
+
+To see this explicitly, take the $r = 2.6$ example ($b_1 = k+2$, $b_2 = k+3$) with
+downgradient flux $F_p$ leaving $(A,k)$ toward column $B$. Assign the cell-face fluxes:
+\begin{equation}
+  F^x_{A|B,\,k} = F_p,
+  \qquad
+  F^z_{B,\,m+\frac12} =
+  \begin{cases}
+    F_p, & m = k,\; k+1,\; \dots,\; b_1 - 1, \\
+    c_2\,F_p, & m = b_1, \\
+    0, & \text{all other } w\text{-faces.}
+  \end{cases}
+  \label{eq:fv_faces}
+\end{equation}
+(When the isopycnal slopes downward, $b_2 \le k$, the exact mirror formula holds:
+$F^z = -F_p$ across intermediate $w$-faces down to $b_2$, and $F^z_{B,b_1+\frac12} = -c_1 F_p$.)
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[font=\small, >=Stealth]
+  \def\cw{3.05}
+  \def\ch{1.12}
+
+  % Shaded background cells
+  \fill[curlt] (0,0) rectangle (\cw,\ch);                   % (A, k) launch cell
+  \fill[siglt] (\cw,0) rectangle (2*\cw,2*\ch);             % (B, k), (B, k+1) pass-through
+  \fill[unllt] (\cw,2*\ch) rectangle (2*\cw,4*\ch);         % (B, k+2), (B, k+3) bracket
+
+  % Draw all cell walls
+  \foreach \k in {0,1,2,3}{
+    \draw[black!65, line width=0.6pt] (0,\k*\ch) rectangle (\cw,{(\k+1)*\ch});
+    \draw[black!65, line width=0.6pt] (\cw,\k*\ch) rectangle (2*\cw,{(\k+1)*\ch});
+  }
+  % Emphasize u-face divider between columns A and B
+  \draw[black!85, line width=1.1pt] (\cw,0) -- (\cw,4*\ch);
+
+  % Column & level labels
+  \node[below=5pt, font=\small\bfseries] at (0.5*\cw, 0) {Column $A$};
+  \node[below=5pt, font=\small\bfseries] at (1.5*\cw, 0) {Column $B$};
+  \foreach \k/\lbl in {0/$k$, 1/$k{+}1$, 2/$k{+}2\;(b_1)$, 3/$k{+}3\;(b_2)$}{
+    \node[left=5pt, font=\footnotesize, black!75] at (0, {(\k+0.5)*\ch}) {\lbl};
+  }
+
+  % Cell centre & tilted isopycnal
+  \fill[cur] (0.36*\cw, 0.56*\ch) circle (2.4pt);
+  \draw[cur!70, thick, dashed] (0.36*\cw, 0.56*\ch) -- (1.22*\cw, 3.1*\ch);
+  \node[cur, font=\large] at (1.22*\cw, 3.1*\ch) {$\star$};
+
+  % ===== FINITE-VOLUME FACE FLUX ARROWS =====
+  % Horizontal flux Fx across u-face at level k
+  \draw[cur, line width=2.2pt, ->] (0.78*\cw, 0.44*\ch) -- (1.20*\cw, 0.44*\ch);
+  \node[above=3pt, cur, font=\footnotesize\bfseries, fill=white, inner sep=1.2pt]
+    at (0.98*\cw, 0.48*\ch) {$F^x_k = F_p$};
+
+  % Vertical flux Fz across w-faces inside Col B (arrows at x = 1.24*cw, labels cleanly inside Col B)
+  \draw[cur, line width=2.2pt, ->] (1.24*\cw, 0.68*\ch) -- (1.24*\cw, 1.32*\ch);
+  \node[right=3pt, cur, font=\footnotesize\bfseries, fill=siglt, inner sep=1pt]
+    at (1.25*\cw, 1.0*\ch) {$F^z_{k+\frac12} = F_p$};
+
+  \draw[cur, line width=2.2pt, ->] (1.24*\cw, 1.68*\ch) -- (1.24*\cw, 2.32*\ch);
+  \node[right=3pt, cur, font=\footnotesize\bfseries, fill=white, inner sep=1pt]
+    at (1.25*\cw, 2.0*\ch) {$F^z_{k+\frac32} = F_p$};
+
+  \draw[unl, line width=2.1pt, ->] (1.24*\cw, 2.68*\ch) -- (1.24*\cw, 3.36*\ch);
+  \node[right=3pt, unl, font=\footnotesize\bfseries, fill=unllt, inner sep=1pt]
+    at (1.25*\cw, 3.0*\ch) {$F^z_{k+\frac52} = c_2 F_p$};
+
+  % Net callout for (A, k) cleanly inside the lower-left of the cell
+  \node[font=\footnotesize\bfseries, cur] at (0.36*\cw, 0.22*\ch)
+    {net $= -F_p$};
+
+  % ===== RIGHT-SIDE BUDGET CALLOUTS (cleanly outside Col B) =====
+  \def\rx{2*\cw + 0.35}
+  \node[right, font=\footnotesize, unl!85!black] at (\rx, 3.5*\ch)
+    {\textbf{net $= +c_2 F_p$}};
+  \node[right, font=\footnotesize, unl!85!black] at (\rx, 2.5*\ch)
+    {\textbf{net $= F_p - c_2 F_p = +c_1 F_p$}};
+  \node[right, font=\footnotesize, sig!85!black] at (\rx, 1.5*\ch)
+    {net $= F_p - F_p = 0$ \;(pass-through)};
+  \node[right, font=\footnotesize, sig!85!black] at (\rx, 0.5*\ch)
+    {net $= F_p - F_p = 0$ \;(pass-through)};
+\end{tikzpicture}
+\caption{\textbf{Exact finite-volume face fluxes for one nonlocal path ($r = 2.6$,
+  $b_1 = k+2$, $b_2 = k+3$).}
+  The flux $F_p$ leaves $(A,k)$ through the standard $u$-face and climbs vertically
+  through the $w$-faces of column $B$ until it reaches the bracketing cells of $\rho_a$.
+  In the pass-through cells $(B,k)$ and $(B,k+1)$ the inflow and outflow cancel
+  identically; at $w$-face $k+\frac52$ the fraction $c_2 F_p$ continues into $b_2$,
+  leaving $(1-c_2)F_p = c_1 F_p$ in $b_1$.}
+\label{fig:fv_fluxes}
+\end{figure}
+
+Figure~\ref{fig:fv_fluxes} and Table~\ref{tab:budget} show the resulting finite-volume
+budget cell by cell. Four structural properties follow immediately:
+
+\begin{table}[t]
+\centering
+\caption{\textbf{Cell-by-cell finite-volume divergence} of the face fluxes
+  \eqref{eq:fv_faces} for $r = 2.6$ ($b_1 = k+2$, $b_2 = k+3$, $c_1 + c_2 = 1$).}
+\label{tab:budget}
+\small
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Cell & Horizontal budget $(F^x_{\text{in}} - F^x_{\text{out}})$
+     & Vertical budget $(F^z_{\text{bot}} - F^z_{\text{top}})$
+     & Net $\Delta(V T)$ \\
+\midrule
+$(A,\, k)$            & $-F_p$  & $0$             & $-F_p$ \\
+$(B,\, k)$            & $+F_p$  & $0 - F_p$       & $0$ \\
+$(B,\, k+1)$          & $0$     & $+F_p - F_p$    & $0$ \\
+$(B,\, k+2) = b_1$    & $0$     & $+F_p - c_2 F_p$& $+c_1 F_p$ \\
+$(B,\, k+3) = b_2$    & $0$     & $+c_2 F_p - 0$  & $+c_2 F_p$ \\
+\midrule
+\textbf{Column sum}   & $0$     & $0$             & $\mathbf{0}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{enumerate}\setlength\itemsep{2pt}
+  \item \textbf{It recovers $J^z = S_\sigma J^x$ exactly.} Summing $F^z$ across all
+    $w$-faces in column $B$ for uniform $\dz$ gives
+    \[
+      \sum_{m} F^z_{B,\,m+\frac12}
+      = \bigl((b_1 - k) + c_2\bigr)\,F_p
+      = r\,F_p
+      = \frac{S_\sigma\,\dx}{\dz}\,F^x.
+    \]
+    The nonlocal operator does not invent a new vertical physics; it simply allows
+    the Redi vertical flux \file{FSC} to keep rising through $w$-faces
+    $k+\frac32, k+\frac52, \dots$ when $r > 1$ instead of truncating at $k+\frac12$.
+  \item \textbf{Telescoping explains the compact three-cell update.} In the
+    pass-through cells $(B,k)$ and $(B,k+1)$, what enters the bottom $w$-face exits
+    the top $w$-face identically, so their net tendency is zero. Updating only
+    $(A,k) \mathrel{-}= F_p$, $(B,b_1) \mathrel{+}= c_1 F_p$, and
+    $(B,b_2) \mathrel{+}= c_2 F_p$ is simply the telescoped result of
+    \eqref{eq:fv_div}--\eqref{eq:fv_faces}.
+  \item \textbf{Exact reduction to legacy triads at $r \le 1$.} When $b_1 = k$,
+    $b_2 = k+1$, and $c_2 = r$, equation \eqref{eq:fv_faces} reduces to
+    $F^x_k = F_p$ and $F^z_{B,k+\frac12} = r\,F_p$, which is algebraically identical
+    to \file{FX} and \file{FSC} under \file{SW\_TRIADS} in \file{src/step3d\_t\_ISO.F}.
+  \item \textbf{Both sides of the face participate.} Across every vertical interface
+    between columns $A$ and $B$, the same construction runs in both directions: every
+    matched level of $A$ sends its flux $(F^x, F^z)$ into $B$, and every matched
+    level of $B$ sends its flux into $A$.
+\end{enumerate}
+
+\noindent\textbf{Direct check against \file{redi2d.py}.} Explicitly accumulating
+\file{FX} on all $u$-faces and \file{FSC} on all $w$-faces via \eqref{eq:fv_faces}
+and taking the standard divergence \eqref{eq:fv_div} reproduces the prototype matrix
+product $Q T$ on a stretched, sloping-bottom grid ($N=20$, $n_x=8$, random $T$ and
+$\kappa$) to relative error $2.1\times 10^{-16}$, with $\file{FSC} \equiv 0$ at
+both surface and bottom.
+
+\section{Why variance dissipation forces the vertical split \texorpdfstring{$(c_1, c_2)$}{(c1, c2)}}
+\label{sec:variance}
+
+Compute the global tracer-variance budget directly from Table~\ref{tab:budget} by
+multiplying each cell's tendency by its tracer value $T_{i,k}$ and summing
+(discrete integration by parts):
+\begin{align}
+  \frac{\mathrm{d}}{\mathrm{d}t}\!\left(\frac12\sum_{i,k} V_{i,k} T_{i,k}^2\right)_p
+  &= T_{A,k}(-F_p) + T_{B,b_1}(+c_1 F_p) + T_{B,b_2}(+c_2 F_p) \nonumber\\
+  &= -\bigl[T_{A,k} - (c_1 T_{B,b_1} + c_2 T_{B,b_2})\bigr]\,F_p \nonumber\\
+  &= -\frac{\kappa_p\,\alpha_p\,\omega_p}{\dx}\,
+     \Bigl[T_{A,k} - (c_1 T_{B,b_1} + c_2 T_{B,b_2})\Bigr]^2 \;\le\; 0.
+  \label{eq:var_budget}
+\end{align}
+Look at why \eqref{eq:var_budget} is guaranteed non-positive: \textbf{the fraction
+$c_2$ of $F_p$ that continues past $w$-face $b_1+\frac12$ matches the exact
+interpolation weight $c_2$ used to evaluate $\Tstar$ in \eqref{eq:flux}.}
+
+\medskip
+\noindent\textbf{What breaks if you split the vertical flux any other way.}
+Suppose you keep the exact same downgradient flux $F_p$ from \eqref{eq:flux}, but
+let the vertical flux stop with different weights $(d_1, d_2) \ne (c_1, c_2)$ (for
+instance, dumping all of $+F_p$ into the nearer cell $b_1$, so $d_1 = 1, d_2 = 0$).
+Then the variance tendency becomes
+\[
+  -\frac{\kappa_p\alpha_p\omega_p}{\dx}
+   \bigl[T_{A,k} - (d_1 T_{B,b_1} + d_2 T_{B,b_2})\bigr]
+   \bigl[T_{A,k} - (c_1 T_{B,b_1} + c_2 T_{B,b_2})\bigr],
+\]
+which is no longer a square and can be \emph{positive}. Concrete example: let
+$T_{A,k} = 0.5$, $T_{B,b_1} = 0$, $T_{B,b_2} = 1$, and $(c_1,c_2) = (0.4, 0.6)$.
+Then $\Tstar = 0.6 > T_{A,k}$, so $F_p = -0.1\,w_p < 0$ (heat flows from $B$ into
+$A$, warming cell $A$).
+\begin{itemize}\setlength\itemsep{1pt}
+  \item With the matched split $(0.4, 0.6)$: variance change is
+    $(0.5)(+0.1) + (0)(-0.04) + (1)(-0.06) = -0.01\,w_p < 0$.
+  \item With $(d_1,d_2) = (1,0)$: all $+0.1\,w_p$ is drawn from cell $b_1$ (at $T=0$)
+    and deposited into cell $A$ (at $T=0.5$) — heat moves \emph{upgradient} from cold
+    to warm, and variance increases by $+0.05\,w_p > 0$.
+\end{itemize}
+
+\noindent\textbf{Why this is decisive for the biharmonic.}
+Writing the full tendency as $V\dot{T} = Q T = (V L) T$, matching the vertical flux
+split to the interpolation weights makes the flux-divergence matrix $Q = V L$
+\emph{symmetric negative semidefinite} ($Q = Q^\top \le 0$). Applying the same
+rotated Laplacian twice for the biharmonic operator $-L^2$ then guarantees
+\[
+  T^\top V (-L^2) T = -(L T)^\top V (L T) = -\|L T\|_V^2 \;\le\; 0
+\]
+for every tracer field $T$ on any grid — the property that fails in the legacy triad
+kernel (where mismatched volume weights and boundary triads break symmetry) and that
+makes the nonlocal biharmonic second-order convergent in solutions despite grid-scale
+jitter in $L^2 T$ (\file{Isoneutral\_Redi.md}, \S9.5, gate G11).
+
+\section{Face area \texorpdfstring{$\omega_p$}{omega\_p}: partitioning the interface into density slices}
+\label{sec:area}
+
+In a level-by-level finite-volume scheme, the face area per unit $\dy$ at level $k$ is
+unambiguously the cell thickness $\Hz$. Once isopycnals tilt across columns of
+different water depth or stratification, a single density band $[\rho_m, \rho_{m+1}]$
+has thickness $h_A$ on the left side of the interface and a different thickness $h_B$
+on the right (Figure~\ref{fig:slices}). Several thin cells in one column can map into
+a single thick cell in the other.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[font=\small, >=Stealth]
+  \def\xA{0.0}
+  \def\wC{1.55}
+  \def\xB{4.45}
+
+  % Column A cell centres
+  \def\yAa{0.45}
+  \def\yAb{1.85}
+  \def\yAc{3.40}
+
+  % Column B cell centres
+  \def\yBa{0.90}
+  \def\yBb{1.60}
+  \def\yBc{2.35}
+  \def\yBd{3.20}
+  \def\yBe{3.95}
+
+  % Shaded merged density sublayer [rho_m, rho_{m+1}]
+  \fill[curlt] (\xA+\wC, 1.38) -- (\xB, 2.35) -- (\xB, 2.75) -- (\xA+\wC, 1.85) -- cycle;
+  \fill[curlt] (\xA, 1.38) rectangle (\xA+\wC, 1.85);
+  \fill[curlt] (\xB, 2.35) rectangle (\xB+\wC, 2.75);
+
+  % Column outlines
+  \draw[black!75, thick] (\xA,0) rectangle (\xA+\wC, 4.15);
+  \draw[black!75, thick] (\xB,0) rectangle (\xB+\wC, 4.30);
+
+  % Sigma cell boundaries
+  \foreach \y in {1.15, 2.62}{\draw[sig!55] (\xA,\y) -- (\xA+\wC,\y);}
+  \foreach \y in {0.50, 1.25, 1.98, 2.78, 3.58}{\draw[sig!55] (\xB,\y) -- (\xB+\wC,\y);}
+
+  % Merged isopycnal lines connecting equal densities across the face
+  \draw[sig!75, dashed] (\xA+\wC, 0.45) -- (\xB, 1.28);
+  \draw[sig!75, dashed] (\xA+\wC, 0.78) -- (\xB, 1.60);
+  \draw[cur, thick]     (\xA+\wC, 1.38) -- (\xB, 2.35);
+  \draw[cur, thick]     (\xA+\wC, 1.85) -- (\xB, 2.75);
+  \draw[sig!75, dashed] (\xA+\wC, 2.40) -- (\xB, 3.20);
+  \draw[sig!75, dashed] (\xA+\wC, 3.40) -- (\xB, 3.95);
+
+  % Density nodes (cell centres)
+  \foreach \y in {\yAa, \yAb, \yAc}{\fill[black!85] (\xA+0.5*\wC,\y) circle (2.1pt);}
+  \foreach \y in {\yBa, \yBb, \yBc, \yBd, \yBe}{\fill[black!85] (\xB+0.5*\wC,\y) circle (2.1pt);}
+  % Bounding nodes of shaded slice
+  \fill[cur] (\xA+0.5*\wC,\yAb) circle (2.8pt);
+  \fill[cur] (\xB+0.5*\wC,\yBc) circle (2.8pt);
+
+  % Thickness braces h_A and h_B
+  \draw[cur, thick, decorate, decoration={brace, mirror, amplitude=3.5pt}]
+    (\xA-0.12, 1.38) -- (\xA-0.12, 1.85) node[midway, left=5pt, font=\footnotesize] {$h_A$};
+  \draw[cur, thick, decorate, decoration={brace, amplitude=3.5pt}]
+    (\xB+\wC+0.12, 2.35) -- (\xB+\wC+0.12, 2.75) node[midway, right=5pt, font=\footnotesize] {$h_B$};
+
+  % Column labels
+  \node[below=5pt, font=\small\bfseries] at (\xA+0.5*\wC, 0) {Column $A$};
+  \node[below=5pt, font=\small\bfseries] at (\xB+0.5*\wC, 0) {Column $B$};
+
+  % Clean top label above gap (no line intersections)
+  \node[above=4pt, font=\footnotesize, cur, align=center]
+    at (3.0, 4.0) {merged density sublayers};
+  % Clean callout arrow pointing to shaded slice from below
+  \node[below=5pt, font=\footnotesize, cur, align=center]
+    (slicelbl) at (3.0, -0.05) {slice $[\rho_m,\rho_{m+1}]$:\\
+    $h_{\text{eff}} = \dfrac{2\,h_A\,h_B}{h_A + h_B}$};
+  \draw[cur!80, thin, ->] (3.0, 0.05) -- (3.0, 1.98);
+
+  % Right-side explanation box (ragged right for clean spacing)
+  \node[anchor=west, align=left, font=\footnotesize, text width=5.6cm] at (6.95, 2.15) {%
+    \raggedright
+    \textbf{Why the harmonic mean?}\\[4pt]
+    Two half-cells of thicknesses $h_A$ and $h_B$ in series across a face have
+    effective conductance set by their harmonic mean $2 h_A h_B/(h_A+h_B)$.\\[6pt]
+    If one side pinches thin ($h_B \ll h_A$), then $h_{\text{eff}} \le 2 h_B$, so a
+    thick cell can never overload a thin receiving cell and blow up the explicit
+    time step.\\[6pt]
+    Each node receives half of the sublayer above it and half of the sublayer below
+    it (trapezoid rule in density space).%
+  };
+\end{tikzpicture}
+\caption{\textbf{Partitioning the column interface into non-overlapping density
+  slices.} Interleaving the cell-centre densities of columns $A$ and $B$ divides their
+  common density range into disjoint isopycnal sublayers. Each sublayer contributes
+  effective face thickness $h_{\text{eff}} = 2 h_A h_B/(h_A + h_B)$ split equally
+  between its bounding density nodes, giving each path its face area $\omega_p$.}
+\label{fig:slices}
+\end{figure}
+
+Three finite-volume design rules in \file{Isoneutral\_Redi.md} (\S9.5--\S9.6) follow
+directly from Figure~\ref{fig:slices}:
+
+\begin{enumerate}\setlength\itemsep{2pt}
+  \item \textbf{Merged density slices and harmonic thickness ($\omega_p$).} Sorting
+    the matched cell-centre densities of $A$ and $B$ into one ordered list partitions
+    the overlapping density range of the interface without gaps or double-counting.
+    Assigning each sublayer its harmonic mean thickness $2 h_A h_B/(h_A+h_B)$ (also
+    used in MOM6; Shao et al.\ 2020) bounds the face area by twice the thinner side,
+    keeping $\lambda_{\max}\dx^2/\kappa \lesssim 5$ even at 100:1 stratification
+    contrast. A grid-calibration factor $\gamma_p$ (mean of $\Hz/h_q$) ensures that
+    identical flat columns recover the exact level Laplacian with area $\Hz$ on any
+    stretched vertical grid.
+  \item \textbf{Smooth evolution as densities cross.} As $\rho(x,z,t)$ evolves, a
+    density node in column $A$ can smoothly pass a node in column $B$ in the sorted
+    list. Because the two nodes trade roles continuously, every factor in the face
+    conductance other than $\omega_p$ ($\kappa_p$, $\alpha_p$, $\gamma_p$, and the
+    stratification blend) is evaluated symmetrically between the launch cell and the
+    landing point so that $(F^x, F^z)$ never jumps at a crossing.
+  \item \textbf{Zero overlap and weak stratification (N1 / N1a).}
+    If $\rho_a$ is lighter than column $B$'s surface or denser than its seafloor, the
+    density slice has zero thickness on the far side ($h_B = 0 \implies \omega_p = 0$):
+    no neutral flux crosses the wall. Conversely, inside a nearly unstratified mixed
+    layer ($|\partial\rho/\partial z| < g^*$), the landing depth of $\rho_a$ swings
+    wildly under tiny density noise, so a symmetric stratification factor
+    $\theta_A\,\theta_* \in [0,1]$ smoothly shifts the face area from the rotated
+    isopycnal slices back to ordinary level-to-level $\sigma$-faces.
+\end{enumerate}
+
+\section{Dictionary: finite-volume view \texorpdfstring{$\leftrightarrow$}{<->} prototype code}
+
+Table~\ref{tab:dict} maps the finite-volume quantities derived above to the notation
+in \file{Isoneutral\_Redi.md} (\S9.3--\S9.6) and \file{redi2d.py}.
+
+\begin{table}[h]
+\centering
+\caption{\textbf{Rosetta stone} between standard finite-volume concepts and the
+  notation in \file{Isoneutral\_Redi.md} and \file{Work/REDI\_NONLOCAL/proto2d/redi2d.py}.}
+\label{tab:dict}
+\small
+\begin{tabular}{@{} >{\raggedright\arraybackslash}p{2.7cm}
+                    >{\raggedright\arraybackslash}p{4.3cm}
+                    >{\raggedright\arraybackslash}p{7.4cm} @{}}
+\toprule
+Prototype symbol & Formula & Finite-volume meaning \\
+\midrule
+$e_p = \Tstar - T_a$ & $c_1 T_{B,b_1} + c_2 T_{B,b_2} - T_{A,k}$
+  & Along-isopycnal $\Delta T$ across the column interface (replaces chain-rule extrapolation when $r > 1$). \\[4pt]
+$(c_1, c_2)$ & $c_1\rho_{b_1} + c_2\rho_{b_2} = \rho_a$
+  & Linear interpolation weights \emph{and} exact split of the vertical flux $F^z_{b_1+\frac12} = c_2 F_p$ required by discrete integration by parts. \\[4pt]
+$\omega_p$ & merged-node trapezoid rule with $2 h_A h_B/(h_A+h_B)$
+  & Effective vertical face thickness (area per unit $\dy$) of the density slice crossing the interface. \\[4pt]
+$w_p$ & $\kappa_p\,\alpha_p\,\gamma_p\,\omega_p / \dx$
+  & Face conductance (flux per unit $\Delta T$); flux is $F_p = -w_p e_p$. \\[4pt]
+$Q = -E^\top W E$ & scatter $(-F_p,\, +c_1 F_p,\, +c_2 F_p)$
+  & Telescoped form of standard C-grid divergence $-\Delta_x F^x - \Delta_z F^z$ from \eqref{eq:fv_faces}; symmetric NSD so $-L^2 \le 0$. \\[4pt]
+$\theta$, $g^*$ & stratification confidence in $[0,1]$
+  & Shifts face conductance smoothly from rotated isopycnal slices to $\sigma$-faces where $|\partial\rho/\partial z| < g^*$. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\end{document}

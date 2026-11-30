@@ -1,0 +1,268 @@
+% Bridge section for the primer: triads -> switching -> paths (frames B1-B10).
+% Frames only; inserted before "% ================= PART 5".
+
+% ---------------------------------------------------------------- B1
+\begin{frame}{Every scheme answers one question: where is the same density one column over?}
+\small
+\begin{minipage}[c]{0.46\textwidth}
+\begin{tikzpicture}[x=1.0cm,y=0.55cm,font=\footnotesize]
+\foreach \c in {0,3}{\foreach \k in {0,...,4}{\draw[sig!70] (\c-0.6,\k-0.5) rectangle (\c+0.6,\k+0.5); \fill[black!70] (\c,\k) circle (1.1pt);}}
+\draw[cur,very thick] (-0.6,-0.43) -- (3.6,2.57);
+\fill[cur] (0,0) circle (2.4pt) node[above left] {$a$};
+\node[cur] at (3,2.14) {\large$\star$};
+\node[cur,anchor=west] at (3.7,2.14) {landing};
+\node at (0,-1.1) {column $a$}; \node at (3,-1.1) {neighbour};
+\end{tikzpicture}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.50\textwidth}
+Along-isopycnal diffusion compares $T$ here with $T$ at the same density in the neighbouring column, and relaxes the difference.
+\end{minipage}
+
+\medskip
+The discrete operator is minus the gradient of an energy
+$\tfrac12\sum(\text{weight})\,(T_{\rm there}-T_{\rm here})^2$. Being the gradient of a sum of squares is what makes it symmetric, conservative and dissipative; Part 4 showed this for $Q=-E^{\mathsf T}WE$.
+
+\smallskip
+Four steps follow, and each differs only in how \emph{there} is found:
+\begin{enumerate}\setlength\itemsep{1pt}
+\item naive rotation: average gradients onto one point;
+\item triads: no averaging;
+\item switching: keep the triad pair that brackets the landing point;
+\item paths: find the bracket by density, anywhere in the column.
+\end{enumerate}
+\prep{review \S3.1, \S3.3.}
+\end{frame}
+
+% ---------------------------------------------------------------- B2
+\begin{frame}{Naive rotation averages gradients, and averaging is the damage}
+\small
+\begin{minipage}[c]{0.40\textwidth}
+\centering
+\begin{tikzpicture}[x=1.5cm,y=1.0cm,font=\footnotesize]
+\foreach \x in {0,1}{\foreach \y in {0,1,2}{\fill (\x,\y) circle (2pt);}}
+\node[fill=white,inner sep=1pt] at (0.5,1) {$\times$};
+\foreach \x in {0,1}{\foreach \y in {0.5,1.5}{
+  \draw[fill=white] (\x-0.07,\y-0.07) rectangle (\x+0.07,\y+0.07);
+  \draw[-Stealth,rej,thick] (\x+0.0+0.35*0.5-0.35*\x*1+0.0,\y+0.0) -- (0.5+0.0*\x,1+0.0*\y);}}
+\node[anchor=east] at (-0.2,1) {$u$-face};
+\node[anchor=west] at (1.2,1.5) {$w$};
+\node[anchor=west] at (1.2,0.5) {$w$};
+\end{tikzpicture}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.56\textwidth}
+The rotated flux needs $T_x+S\,T_z$. On a C-grid $\delta_xT$ lives on $u$-faces and $\delta_zT$ on $w$-points, so four $\delta_zT$ values are averaged onto the face.
+\end{minipage}
+
+\smallskip
+\textbf{Failure 1, blind cross terms.} For the checkerboard $T=(-1)^{i+k}$ the four $\delta_zT$ around a $u$-face are $+2,-2,+2,-2$, so their average is exactly $0$. The slope term cannot see the $2\Delta$ mode, while $\delta_xT=\pm2$ is not zero.
+
+\textbf{Failure 2, two different averages.} The $x$-flux averages $\delta_zT$ onto $u$-points; the $z$-flux averages $\delta_xT$ onto $w$-points. These are different combinations, so the operator is no longer the gradient of one energy: it can lose symmetry and even create variance.
+
+The slope ``in the wrong place'' is the symptom; averaging gradients is the damage.
+\prep{review \S2.3, \S3.3.}
+\end{frame}
+
+% ---------------------------------------------------------------- B3
+\begin{frame}{A triad never averages: one $u$-face and one $w$-point}
+\small
+\begin{minipage}[c]{0.50\textwidth}
+A triad $t$ is one $u$-face plus one of its four adjacent $w$-points. It has its own unaveraged $\delta_xT$, its own $\delta_zT$ and its own slope $s_t$:
+\[G_t=\delta_xT(f)+s_t\,\delta_zT(w).\]
+\end{minipage}\hfill
+\begin{minipage}[c]{0.46\textwidth}
+\centering
+\begin{tikzpicture}[x=1.45cm,y=0.92cm,font=\footnotesize]
+  \draw[very thin,gray] (-0.5,-0.3) grid[step=1] (1.5,2.3);
+  \foreach \x in {0,1} \foreach \y in {0,1,2} \fill (\x,\y) circle (2.2pt);
+  \node[fill=white,inner sep=1pt] at (0.5,1) {$\times$};
+  \foreach \x in {0,1} \foreach \y in {0.5,1.5}
+    \draw[fill=white] (\x-0.08,\y-0.08) rectangle (\x+0.08,\y+0.08);
+  \draw[cur,very thick]   (0.5,1) -- (0,1) -- (0,0.58);
+  \draw[cur!60,very thick](0.5,1) -- (0,1) -- (0,1.42);
+  \draw[rej!70,very thick](0.5,1) -- (1,1) -- (1,0.58);
+  \draw[rej,very thick]   (0.5,1) -- (1,1) -- (1,1.42);
+  \node[left, cur] at (-0.08,0.5) {LL};
+  \node[left, cur!70] at (-0.08,1.5) {LU};
+  \node[right,rej!80] at (1.1,0.5) {RL};
+  \node[right,rej] at (1.1,1.5) {RU};
+\end{tikzpicture}
+\end{minipage}
+
+\smallskip
+Labels are left or right column, lower or upper $w$-point. The energy is $\tfrac12\sum_tc_tG_t^2$. The same $G_t$ appears in the $x$-flux on its face and in the $z$-flux on its $w$-point, multiplied by the same $c_t$ both times.
+
+\smallskip
+\textbf{The Law:} one triad, one number, both appearances. That is why the operator is exactly symmetric and dissipative.
+
+Griffies et al.\ (1998) introduced triads for $z$-coordinate models.
+\prep{review \S3.3.}
+\end{frame}
+
+% ---------------------------------------------------------------- B4
+\begin{frame}{Read a triad as interpolation in the neighbour column}
+\small
+\begin{minipage}[c]{0.50\textwidth}
+\begin{tikzpicture}[x=1.0cm,y=0.9cm,font=\footnotesize]
+\fill (0,0) circle (1.6pt);
+\fill[cur] (0,0) circle (2.4pt) node[left=3pt] {$a$ (level $k$)};
+\foreach \y/\l in {-1/{k-1},0/{k},1/{k+1}}{\fill (2.6,\y) circle (1.6pt); \node[anchor=west] at (2.7,\y) {$T_{B,\l}$};}
+\draw[sig,dashed] (0,0) -- (2.6,0.4);
+\node[cur] at (2.6,0.4) {\large$\star$};
+\draw[cur,very thick] (2.35,0) -- (2.35,1);
+\draw[rej,very thick,dashed] (2.15,-1) -- (2.15,0);
+\node[cur] at (1.9,0.75) {\large\checkmark};
+\node[rej] at (1.9,-0.6) {\large$\times$};
+\end{tikzpicture}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.46\textwidth}
+\textbf{Pair $(k,k+1)$:} weights $(0.6,\,0.4)$, interpolates.
+
+\smallskip
+\textbf{Pair $(k-1,k)$:} weight $1.4$ on $T_{B,k}$ and $-0.4$ on $T_{B,k-1}$, extrapolates.
+\end{minipage}
+
+\medskip
+$G_t\,\dx$ is $T$ in the neighbour column at height $S\dx$, found by linear interpolation from \emph{one} vertical pair, minus $T$ here. With $r$ the number of levels climbed per column,
+\[G_t\,\dx\approx(1-r)\,T_{B,k}+r\,T_{B,k+1}-T_a .\]
+Drawn for $r=0.4$: the isopycnal rises to the right and the star lies $0.4$ of a level above level $k$. Part 5 next writes the algebra out and measures the cost.
+\prep{review \S3.3.}
+\end{frame}
+
+% ---------------------------------------------------------------- B5
+\begin{frame}{Switching keeps the pair that brackets the landing point}
+\small
+Of the four triads at a face, two interpolate and two extrapolate. Switching keeps the two that interpolate, chosen by the sign of the slope. In \file{src/step3d\_t\_ISO.F:345--346}, under \texttt{\#ifdef SW\_TRIADS}, the cross term is
+\begin{center}
+\footnotesize
+\texttt{-0.5*( min(dRdx,0.)*(dTdz(i-1,k1)+dTdz(i,k2))}\\
+\texttt{\phantom{-0.5*( }+max(dRdx,0.)*(dTdz(i-1,k2)+dTdz(i,k1)) )}
+\end{center}
+\textbf{Sign dictionary.} \texttt{dRdx} $\approx-\partial_x\rho$, so \texttt{dRdx}$<0$ means the isopycnal rises toward $+x$ and the kept pair is \{LL, RU\}; otherwise it is \{LU, RL\}. This is upwinding in slope. When the isopycnal lies exactly on a grid diagonal ($r=1$), the kept triads are exact 1-D differences along it.
+
+\smallskip
+\textbf{Measured} (prototype, uniform grid, planar isopycnals, front $T=\tanh((\rho-\rho_c)/2)$): spurious $|LT|$ as a fraction of what along-sigma diffusion gives; the exact operator gives 0.
+\begin{center}
+\footnotesize
+\begin{tabular}{@{}lcc@{}}
+\toprule
+ & $r=1$ & $r=0.4$\\
+\midrule
+switched triads & $2.6\times10^{-15}$ & $0.107$\\
+all four triads & $0.52$ & $0.315$\\
+\bottomrule
+\end{tabular}
+\end{center}
+The condition: the landing point must fall between level $k$ and the next level over, so switching works only for $r\le1$.
+\prep{review \S3.3.}
+\end{frame}
+
+% ---------------------------------------------------------------- B6
+\begin{frame}{$r$ counts levels climbed per column, and sigma grids make it large}
+\small
+\[
+r=\Bigl(\text{isopycnal slope relative to the sigma surface}\Bigr)\times\frac{\dx}{\dz}.
+\]
+\begin{itemize}\setlength\itemsep{4pt}
+\item Example: slope $0.01$, $\dx=1$\,km, $\dz=5$\,m gives $r=2$.
+\item Over a sloping bottom with flat isopycnals, $r$ is the grid's own slope. So $r$ is large exactly where rotation is meant to help.
+\item Part 3 plotted $r$ against $S$.
+\end{itemize}
+\prep{review \S2.1.}
+\end{frame}
+
+% ---------------------------------------------------------------- B7
+\begin{frame}{At $r=2.6$ the triad extrapolates; a path slides the pair up the column}
+\footnotesize
+\begin{center}
+\begin{tikzpicture}[x=1.0cm,y=0.72cm,font=\scriptsize]
+% panel 1: r=0.4 at x0=0 ; panel 2: r=1 at x0=4.2 ; panel 3: r=2.6 at x0=8.4
+\foreach \x/\r/\ttl in {0/0.4/{$r=0.4$},4.2/1/{$r=1$},8.4/2.6/{$r=2.6$}}{
+  \node at (\x+1.1,4.6) {\ttl};
+  \fill (\x,0) circle (1.6pt); \fill[cur] (\x,0) circle (2.4pt) node[left=2pt] {$a$};
+  \foreach \k in {0,1,2,3}{\fill (\x+2.2,\k) circle (1.6pt);}
+  \draw[sig,dashed] (\x,0) -- (\x+2.2,\r);
+  \node[cur] at (\x+2.2,\r) {\large$\star$};
+}
+\node[anchor=west] at (2.75,0) {$k$}; \node[anchor=west] at (2.75,1) {$k{+}1$};
+\node[anchor=west] at (2.75,2) {$k{+}2$}; \node[anchor=west] at (2.75,3) {$k{+}3$};
+% panel 1: triad = path, pair (k,k+1)
+\draw[cur,line width=2pt] (2.0,0) -- (2.0,1);
+% panel 2: lands on node k+1
+\draw[cur,line width=2pt] (6.2,0) -- (6.2,1);
+% panel 3: triad rej, path cur
+\draw[rej,line width=2pt] (10.4,0) -- (10.4,1);
+\draw[cur,line width=2pt] (10.8,2) -- (10.8,3);
+\node[cur,align=center] at (1.1,-1.0) {triad $=$ path\\ $(k,k{+}1)$: $(0.6,\,0.4)$};
+\node[cur,align=center] at (5.3,-1.0) {triad $=$ path\\ lands on $k{+}1$: $(0,\,1)$};
+\node[rej,align=center] at (9.5,-1.0) {triad $(k,k{+}1)$: $(-1.6,\,2.6)$};
+\node[cur,align=center] at (9.5,-1.9) {path $(k{+}2,k{+}3)$: $(0.4,\,0.6)$};
+\end{tikzpicture}
+\end{center}
+\small
+A path is a switching triad whose vertical pair is wherever the isopycnal lands, not necessarily adjacent. At $r=0.4$ and $r=1$ triad and path coincide; at $r=2.6$ they part. Triad in vermillion (always the adjacent pair), path in blue (the pair that brackets the star).
+\prep{review \S3.1, \S3.3 (schematic S3).}
+\end{frame}
+
+% ---------------------------------------------------------------- B8
+\begin{frame}{Measured on the prototype at $r=0.4$, $1$ and $2.6$}
+\footnotesize
+Uniform grid, $\dx/\dz=10$, planar isopycnals, $\kappa=1$, no $\alpha$, interior rows.
+\begin{center}
+\begin{tabular}{@{}L{5.4cm}ccc@{}}
+\toprule
+ & $r=0.4$ & $r=1$ & $r=2.6$\\
+\midrule
+\multicolumn{4}{@{}l}{\emph{one residual for $T=\rho^2$ (one level $=$ unit density step)}}\\
+path & $0.24$ & $0$ & $0.24$\\
+adjacent-pair triad & $0.24$ & $0$ & $-4.16$\\
+\midrule
+\multicolumn{4}{@{}l}{\emph{sharp front, spurious $|LT|$ / along-sigma diffusion}}\\
+path & $0.107$ & $1.7\times10^{-15}$ & $0.0039$\\
+switched triad, no limiter & $0.107$ & $2.6\times10^{-15}$ & $0.68$\\
+switched triad, legacy limiter ($r\le2$) & $0.107$ & $2.6\times10^{-15}$ & $0.48$\\
+all four triads & $0.315$ & $0.52$ & $1.43$\\
+\midrule
+\multicolumn{4}{@{}l}{\emph{largest eigenvalue of $-L$ times $\dx^2$}}\\
+path & $3.85$ & $3.85$ & $3.85$\\
+switched triad & $4.13$ & $5.55$ & $27.3$\\
+\bottomrule
+\end{tabular}
+\end{center}
+Residual $=\tfrac12c_1c_2(\delta\rho)^2f''$; $c_1c_2=0.24$ for the path and $(1-r)r=-4.16$ for the triad at $r=2.6$: 17 times larger and of the wrong sign. Leakage fractions are comparable within a column only; the normalisation changes with $r$. The largest eigenvalue sets the explicit step.
+
+At $r=2.6$ a triad either extrapolates (leak $0.68$, eigenvalue $27.3$) or is clipped (leak $0.48$); the path leaks $0.0039$ at eigenvalue $3.85$. Part 5 shows the same trade at $r=10.5$.
+\prep{review \S2.2, \S2.3, \S6.3, \S6.4.}
+\end{frame}
+
+% ---------------------------------------------------------------- B9
+\begin{frame}{A path finds its pair by density, so no slope is ever computed}
+\small
+Let $(b_1,b_2)$ be the pair in the neighbour column that brackets $\rho_a$. The landing condition fixes the weights:
+\[
+c_1\rho_{b_1}+c_2\rho_{b_2}=\rho_a,\qquad c_1+c_2=1,
+\]
+and then $0\le c_1,c_2\le1$ always.
+\begin{itemize}\setlength\itemsep{3pt}
+\item Only cell-centre $T$ and $\rho$ are used. Nothing is evaluated at $u$- or $w$-points, so the staggering problem of the naive scheme does not arise.
+\item The residual is $e_p=c_1T_{b_1}+c_2T_{b_2}-T_a$ and the energy is $\tfrac12\sum_pw_pe_p^2$: the same structure as the triad, so still symmetric and dissipative.
+\item Bonus: $T=A+B\rho$ gives $e_p=0$ exactly at any $r$ (Part 6 proves it).
+\end{itemize}
+\prep{review \S3.1, \S3.2.}
+\end{frame}
+
+% ---------------------------------------------------------------- B10
+\begin{frame}{Once the partner can sit anywhere, the rest of the review is bookkeeping}
+\footnotesize
+\begin{tabular}{@{}L{2.3cm}L{6.2cm}L{1.5cm}@{}}
+\toprule
+Issue & The question it answers & Primer\\
+\midrule
+$\omega$, merged node list, $\gamma$ & How much thickness does each path stand for? Paths from A and from B land irregularly, so a naive count gives some intervals 0 landings and some 2. & Part 7\\[3pt]
+Continuity, mean $\kappa$, node crossings & When $\rho_a$ crosses a node in B the bracket jumps from $(k{+}2,k{+}3)$ to $(k{+}3,k{+}4)$; the operator must not jump with it. & Part 8\\[3pt]
+N1, zero rows, end term & Near the surface or bottom, or in a filament, there may be no matching density next door, so no path. & Parts 6, 7\\[3pt]
+The blend ($\theta$, sigma rules) & In a mixed layer $\rho$ barely varies, so the landing depth swings with density noise; blend toward along-sigma diffusion. & Part 10\\[3pt]
+The $2\dx$ null mode & A pattern constant on isopycnals is invisible by design, so nothing damps it. & Part 11\\
+\bottomrule
+\end{tabular}
+\prep{review \S4--\S8.}
+\end{frame}

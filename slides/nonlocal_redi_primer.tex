@@ -1,0 +1,1402 @@
+\documentclass[10pt]{beamer}
+\usetheme{Madrid}
+\usecolortheme{seahorse}
+\setbeamertemplate{navigation symbols}{}
+\setbeamerfont{frametitle}{size=\large}
+\usepackage{amsmath,amssymb,booktabs,tikz,array}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\usetikzlibrary{arrows.meta,calc,decorations.pathreplacing,patterns,positioning}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+
+\definecolor{cur}{HTML}{0072B2}
+\definecolor{rej}{HTML}{D55E00}
+\definecolor{unl}{HTML}{009E73}
+\definecolor{sig}{HTML}{7F7F7F}
+\definecolor{alt}{HTML}{CC79A7}
+
+\newcommand{\dx}{\Delta x}
+\newcommand{\dz}{\Delta z}
+\newcommand{\dy}{\Delta y}
+\newcommand{\Hz}{H_z}
+\newcommand{\Lsig}{L_\sigma}
+\newcommand{\unres}[1]{\textbf{[UNRESOLVED: #1]}}
+\newcommand{\file}[1]{\texttt{\footnotesize #1}}
+\newcommand{\rev}[1]{review \S#1}
+\newcommand{\prep}[1]{\par\vfill{\footnotesize\color{cur}\textbf{Prepares:} #1\par}}
+\newcommand{\bs}[1]{\boldsymbol{#1}}
+\renewcommand{\vec}[1]{\mathbf{#1}}
+
+\tikzset{
+  brace/.style={decorate,decoration={brace,amplitude=3pt}},
+  mbrace/.style={decorate,decoration={brace,mirror,amplitude=3pt}},
+  nd/.style={circle,fill=black,inner sep=0pt,minimum size=4pt},
+  ond/.style={circle,draw=black,fill=white,inner sep=0pt,minimum size=4.5pt},
+  snd/.style={rectangle,fill=black,inner sep=0pt,minimum size=4pt},
+}
+\pgfplotsset{every axis/.append style={font=\footnotesize,tick label style={font=\scriptsize},label style={font=\footnotesize},legend style={font=\scriptsize}}}
+
+\title[Primer: nonlocal neutral diffusion]{A primer for the nonlocal neutral-diffusion review}
+\subtitle{The basics, in the order the review needs them}
+\author[]{Companion to \texttt{nonlocal\_redi\_review.pdf}}
+\date[Nov.\ 2026]{16 November 2026}
+
+\begin{document}
+\frame{\titlepage}
+% ================= PART 0
+\begin{frame}{The review proposes one stencil and asks for four decisions}
+\small
+\textbf{What the review is about, in three sentences.}
+\begin{itemize}\setlength\itemsep{3pt}
+\item It describes a new isoneutral diffusion operator for the biharmonic tracer
+  dissipation of third-order upstream advection: each cell reaches across a face to the depth in the
+  neighbour column where the density matches, instead of using a fixed local triad.
+\item It collects the evidence, from a 2D $x$--$z$ Python prototype, fifteen gates and five
+  adversarial review rounds, that the operator is symmetric, dissipative, bounded in stiffness
+  and accurate; nothing has run in 3D, in Fortran, or with advection.
+\item It asks the PI four decisions (\rev9) and states what is untested.
+\end{itemize}
+\vspace{2pt}
+This primer builds the vocabulary for that text from the ground up. It does not repeat the
+review; each part ends by naming the review sections it prepares.
+\end{frame}
+
+\begin{frame}{Reading map: which part of this primer prepares which review section}
+\footnotesize
+\setlength\tabcolsep{4pt}
+\begin{tabular}{@{}p{0.50\textwidth}p{0.42\textwidth}@{}}
+\toprule
+review section & primer part\\
+\midrule
+1 Summary & 0, then 13--14\\
+2.1 $S$ and $r$; 2.2 limiter jobs; 2.3 locality & 3, 4b, 5 (and 1)\\
+3.1 one path; 3.3 relation to triads & 4b (bridge), 5, 6\\
+3.2 functional, null vector, continuum limit & 2, 4, 6\\
+4.1 $\omega_p$; 4.3 $\gamma_p$; 5 end term & 7\\
+4.2 $\kappa_p$; 4.5 symmetry rule & 1, 8\\
+4.4 $\alpha_p$ & 2\\
+6.1 structure; 6.3 stiffness & 4\\
+6.2 exactness; 6.4 leakage & 1, 6\\
+6.5 accuracy; 6.6 biharmonic & 9\\
+6.7 continuity & 8\\
+6.8--6.9 gates; 10 history; App.\ A & 13\\
+7 blend; 9.1 decision 1; 9.2 decision 2 & 6, 10\\
+8 known limits & 9, 10, 11\\
+9.3 decision 3 & 12\\
+9.4 decision 4; 9.5 plan & 11, 14\\
+11 not done & 13, 14\\
+\bottomrule
+\end{tabular}
+\end{frame}
+
+\begin{frame}{Notation card 1: geometry and the operator}
+\scriptsize
+\setlength\tabcolsep{3pt}
+\begin{tabular}{@{}p{0.12\textwidth}p{0.80\textwidth}@{}}
+\toprule
+$S$ & geopotential slope of an isopycnal, $S=-\rho_x/\rho_z$ (Part 2)\\
+$r$ & grid slope ratio $r=S\,\dx/\dz$: levels crossed per column (Part 3)\\
+$\alpha$ & $1/(1+S^2)$; in 3D $1/(1+S_x^2+S_y^2)$; exact-Redi metric factor\\
+$\kappa$ & coefficient of $L$; $\kappa^2=B$ in this project\\
+$B$ & $|u|\dx^3/12$ ($|v|\dy^3/12$ in $y$), the P\'eclet hyperdiffusivity of UP3\\
+$P$ & projector $I-nn^{\mathsf T}$ on the neutral surface, $n$ the unit normal\\
+$a$; $b_1,b_2$ & launch cell; the denser (lower) and lighter (upper) cell centres bracketing the landing point\\
+$c_1,c_2$ & interpolation weights, $c_1+c_2=1$, $c_1=(\rho_a-\rho_{b_2})/(\rho_{b_1}-\rho_{b_2})$\\
+$e_p$ & residual of path $p$: $e_p=c_1T_{b_1}+c_2T_{b_2}-T_a$\\
+$E$ & matrix of residuals, $e=ET$; row $p$ holds $-1$ at $a$, $c_1$ at $b_1$, $c_2$ at $b_2$\\
+$W$ & diagonal matrix of path weights $w_p\ge0$\\
+$V$ & diagonal matrix of cell volumes; $\langle a,b\rangle_V=\sum Vab$\\
+$Q,\ L$ & $Q=-E^{\mathsf T}WE$ (integrated tendency), $L=V^{-1}Q$ (rotated Laplacian); production operator $-L(LT)$\\
+$\Phi$ & functional $\tfrac12\sum_p w_pe_p^2$; $Q=-\partial\Phi/\partial T$\\
+\bottomrule
+\end{tabular}
+\end{frame}
+
+\begin{frame}{Notation card 2: the path weight and the blend}
+\scriptsize
+\setlength\tabcolsep{3pt}
+\begin{tabular}{@{}p{0.17\textwidth}p{0.76\textwidth}@{}}
+\toprule
+$w_p$ & $\kappa_p\alpha_p\gamma_p\omega_p/\dx$, the weight of path $p$ (Part 7)\\
+$\omega_p$ & thickness the path stands for: trapezoid rule on the merged node list\\
+$\gamma_p$ & thickness correction, mean of $\Hz/h_q$ at launch cell and landing point\\
+$h_q$ & a cell's quadrature thickness: half the centre spacing on each side\\
+$h_{\rm out},d_o,d_{\rm in},h_{\rm rec}$ & the four lengths in the end term: outer half-cell; other column's thickness beyond that density; thickness on the inner side; its quadrature thickness at the landing point\\
+$\phi,\ \theta$ & confidence on a centre interval, $\phi=\mathrm{clip}(\Delta\rho/(\dz\,g^*),0,1)$; on a node, $\theta=\min$ of the two adjacent $\phi$\\
+$g^*$ & critical density gradient of the blend\\
+$s(\theta_L,\theta_R)$ & weight of the along-sigma pair at a face (fraction of $\kappa\Hz/\dx$)\\
+$D_x,\ D_y$ & along-surface derivatives $D_xT=T_x+S_xT_z$, $D_yT=T_y+S_yT_z$\\
+$\Lsig$ & along-sigma diffusion with the same coefficient\\
+leakage & $\|LT\|_V/\|\Lsig T\|_V$ for $T=f(\rho)$; 1 means as bad as along-sigma\\
+\bottomrule
+\end{tabular}
+\end{frame}
+
+\begin{frame}{Notation card 3: labels, rounds and status words}
+\footnotesize
+\setlength\tabcolsep{3pt}
+\begin{tabular}{@{}p{0.28\textwidth}p{0.66\textwidth}@{}}
+\toprule
+G1--G15 & the fifteen gates of \file{test\_gates.py}; each is a test with a threshold fixed in advance (Part 13)\\
+N1--N4 & design decisions of the record: N1 zero flux where there is no match; N2 no local-triad fallback; N3 coefficient $\kappa$ along paths; N4 biharmonic, same $L$ applied twice\\
+N1a, N3a & amendments accepted by the PI on 2026-11-15: N1a the stratification-driven blend; N3a the launch/landing mean of $\kappa$\\
+v1--v4 & four versions of the end term; v4 is current\\
+rounds 1--5 & five adversarial review rounds by one reviewer from another model family\\
+review's evidence labels & \textsf{[proof]}, \textsf{[gate Gn]}, \textsf{[review round $n$]}, \textsf{[argument]}, \textsf{[untested]}\\
+status words of the outside-model round & reproduced, checked, argument, not checked, not reproduced, not built (Part 13)\\
+\bottomrule
+\end{tabular}
+\end{frame}
+% ================= PART 1
+\begin{frame}{Third-order upstream advection is fourth-order centred advection plus a biharmonic}
+\small
+For $u>0$ the face value of UP3 and of centred fourth order (C4) are
+\[
+T^{\rm UP3}_{i+1/2}=\tfrac1{6}(-T_{i-1}+5T_i+2T_{i+1}),\qquad
+T^{\rm C4}_{i+1/2}=\tfrac1{12}(-T_{i-1}+7T_i+7T_{i+1}-T_{i+2}).
+\]
+\begin{center}\footnotesize
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+$12\times$ coefficient of & $T_{i-1}$ & $T_i$ & $T_{i+1}$ & $T_{i+2}$\\
+\midrule
+UP3 & $-2$ & $10$ & $4$ & $0$\\
+C4 & $-1$ & $7$ & $7$ & $-1$\\
+\color{rej}UP3 $-$ C4 & \color{rej}$-1$ & \color{rej}$3$ & \color{rej}$-3$ & \color{rej}$1$\\
+\bottomrule
+\end{tabular}
+\end{center}
+The difference is $\tfrac1{12}\delta^3T$ with $\delta^3T=T_{i+2}-3T_{i+1}+3T_i-T_{i-1}\approx\dx^3T_{xxx}$.
+So the flux carries a dissipative part $F=(|u|/12)\,\delta^3T$, and
+$-(F_{i+1/2}-F_{i-1/2})/\dx=-\dfrac{|u|}{12\dx}\,\delta^4T\approx-B\,T_{xxxx}$ with
+\[
+\boxed{B=\frac{|u|\,\dx^3}{12}}
+\]
+called the P\'eclet hyperdiffusivity by Marchesiello, Debreu \& Couvelard (2009); Lemari\'e et al.\ (2012) use the same $B$.
+\end{frame}
+
+\begin{frame}{A biharmonic damps the grid scale and spares long waves}
+\small
+Apply each difference to $T_i=e^{ik\,i\dx}$, $\xi=k\dx$: the symbols are $-4\sin^2\tfrac\xi2$ for $\delta^2$ and $+16\sin^4\tfrac\xi2$ for $\delta^4$.
+Normalised by their value at the $2\dx$ wave $(\xi=\pi)$:
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[width=7.4cm,height=4.6cm,xlabel={$k\dx/\pi$},ylabel={damping rate / its $2\dx$ value},
+ xmin=0,xmax=1,ymin=0,ymax=1.05,legend pos=north west,grid=both,grid style={gray!20}]
+\addplot[very thick,sig,domain=0:1,samples=60]{sin(90*x)^2};
+\addplot[very thick,cur,domain=0:1,samples=60]{sin(90*x)^4};
+\legend{Laplacian $\sin^2(\xi/2)$,biharmonic $\sin^4(\xi/2)$}
+\addplot[only marks,mark=*,rej] coordinates {(0.5,0.5) (0.5,0.25)};
+\end{axis}
+\end{tikzpicture}
+\end{center}
+At $\xi=\pi/2$ (a $4\dx$ wave) the Laplacian still acts at 0.50 of its maximum, the biharmonic at 0.25;
+at $\xi=\pi/4$ the values are 0.15 and 0.02. The biharmonic is selective: it removes grid-scale noise and leaves resolved scales nearly alone.
+\end{frame}
+
+\begin{frame}{Two square-root factors make the operator dissipate variance}
+\small
+In this project $\kappa=\sqrt B$, so $\kappa^2=|u|\dx^3/12$. The code builds
+\texttt{diff3u = sqrt(|u| dm\_u/12) * dm\_u} (\file{src/step3d\_uv2.F:595}), the square root of $B$.
+\begin{itemize}\setlength\itemsep{2pt}
+\item One application of $L$ carries $\kappa$; applying $L$ twice carries $\kappa^2=B$. In 1D with constant $\kappa$:
+$L^2T=\kappa^2T_{xxxx}$, so the tendency $-L(LT)$ equals $-B\,T_{xxxx}$.
+\item If $L$ is self-adjoint in some inner product $\langle\cdot,\cdot\rangle$, then
+$\langle T,-L(LT)\rangle=-\langle LT,LT\rangle\le0$: the tracer variance cannot grow.
+\item With $B$ varying in space, the split gives each pass the same factor $\kappa=\sqrt B$, so the second pass is the adjoint of the first.
+\end{itemize}
+Lemari\'e, Kurian, Shchepetkin, Molemaker, Colas \& McWilliams (2012) split $B$ into two square-root factors so that the operator always dissipates tracer variance, and apply the rotated operator as two Laplacians.
+\textbf{Part 4 proves the identity for this project's discrete $L$.}
+\end{frame}
+
+\begin{frame}{Along-sigma diffusion over a slope mixes across flat isopycnals}
+\small
+\begin{minipage}[c]{0.50\textwidth}
+\begin{tikzpicture}[x=0.6cm,y=0.7cm,font=\scriptsize]
+\fill[sig!25] (0,0) -- (6,0) -- (6,2.0) -- (0,0.6) -- cycle;
+\draw[thick] (0,0.6) -- (6,2.0);
+\foreach \f in {0.2,0.4,0.6,0.8}{\draw[sig!70] (0,{0.6+\f*3.0}) -- (6,{2.0+\f*3.0-0.0});}
+\foreach \y in {2.2,3.1,4.0}{\draw[cur,thick,dashed] (0,\y) -- (6,\y);}
+\node[cur,anchor=west] at (6.05,3.1) {isopycnals};
+\node[sig,anchor=west] at (6.05,4.9) {sigma levels};
+\node[anchor=west] at (6.05,1.3) {bottom};
+\draw[rej,very thick,-Stealth] (1.2,1.8) -- (4.6,2.5);
+\node[rej,anchor=north west] at (2.5,1.9) {along sigma};
+\end{tikzpicture}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.46\textwidth}
+Flat isopycnals ($\rho_x=0$) and a sigma surface of slope $s_\sigma=dz/dx$. Along that surface
+\[
+\left.\frac{d\rho}{dx}\right|_\sigma=\rho_x+s_\sigma\rho_z=s_\sigma\rho_z\neq0 .
+\]
+A tracer $T=f(\rho)$ then has $\partial_xT|_\sigma=f'\,s_\sigma\rho_z\neq0$, although it is constant along each isopycnal.
+\end{minipage}
+\vspace{4pt}
+
+Diffusing along sigma moves tracer from one isopycnal to another: spurious diapycnal mixing, with no physical diffusivity involved.
+\end{frame}
+
+\begin{frame}{The measured version: leakage over a sloping bottom, and the cure}
+\small
+\begin{center}
+\includegraphics[width=0.78\textwidth]{figs_redi_nonlocal/fig_slope_map.pdf}
+\end{center}
+Flat isopycnals, bottom sloping from depth 1 to 2.8, $T=f(\rho)$ so the exact tendency is zero.
+Leakage $=\|LT\|_V/\|\Lsig T\|_V$: along sigma 1 (by definition), switching triads with the legacy limiter 0.55, the nonlocal stencil $2.5\times10^{-3}$.
+Rotating the biharmonic to act along isopycnals removes this mixing; Marchesiello et al.\ (2009) call the rotated third-order scheme RSUP3.
+\prep{review \S2.3, \S6.4 (leakage), \S4.2 ($\kappa$).}
+\end{frame}
+% ================= PART 2
+\begin{frame}{A neutral surface is a level set of density; its slope is $S=-\rho_x/\rho_z$}
+\small
+\begin{minipage}[c]{0.50\textwidth}
+\begin{tikzpicture}[x=1cm,y=1cm,font=\footnotesize,scale=0.95]
+\draw[-Stealth,sig] (-0.3,0) -- (4.2,0) node[right] {$x$};
+\draw[-Stealth,sig] (0,-0.3) -- (0,3.2) node[above] {$z$};
+\draw[cur,very thick] (-0.3,-0.15) -- (4.0,2.0) node[right] {$\rho=\mathrm{const}$};
+\draw[dashed] (0.5,0.25) -- (3.0,0.25) -- (3.0,1.5);
+\node[below] at (1.75,0.25) {$\dx$};
+\node[right] at (3.0,0.9) {$S\dx$};
+\draw[-Stealth,rej,very thick] (1.5,0.75) -- (1.9,1.55) node[above] {$n$};
+\draw[-Stealth,unl,very thick] (1.5,0.75) -- (2.5,1.25) node[below right] {$t$};
+\end{tikzpicture}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.46\textwidth}
+Along the surface $d\rho=\rho_xdx+\rho_zdz=0$, so
+\[
+\frac{dz}{dx}=-\frac{\rho_x}{\rho_z}\equiv S .
+\]
+Tangent $t=(1,S)/\sqrt{1+S^2}$. The gradient $\nabla\rho=\rho_z(-S,1)$ is normal, so
+\[
+n=\alpha^{1/2}(-S,\,1),\qquad \alpha=\frac1{1+S^2}.
+\]
+\end{minipage}
+\vspace{3pt}
+
+$S$ is a geopotential slope: rise over run in metres, with no reference to the grid.
+\end{frame}
+
+\begin{frame}{The projector removes the part of $\nabla T$ that points across the surface}
+\small
+\begin{minipage}[c]{0.46\textwidth}
+\begin{tikzpicture}[scale=1.0,font=\footnotesize]
+\begin{scope}[rotate=27]
+\draw[sig,thick] (-0.6,0) -- (4.3,0);
+\draw[-Stealth,very thick] (0,0) -- (3.4,1.3);
+\draw[-Stealth,very thick,cur] (0,0) -- (3.4,0);
+\draw[-Stealth,very thick,rej] (3.4,0) -- (3.4,1.3);
+\draw[-Stealth,unl,thick] (0,0) -- (0,1.3);
+\coordinate (gT) at (1.6,0.62); \coordinate (PT) at (2.0,0);
+\coordinate (nnT) at (3.4,0.65); \coordinate (nn) at (0,1.3); \coordinate (sf) at (4.3,0);
+\end{scope}
+\node[above left] at (gT) {$\nabla T$};
+\node[cur,below right] at (PT) {$P\nabla T$};
+\node[rej,right=2pt] at (nnT) {$nn^{\mathsf T}\nabla T$};
+\node[unl,left] at (nn) {$n$};
+\node[sig,below,font=\scriptsize] at (sf) {surface};
+\end{tikzpicture}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.52\textwidth}
+$P=I-nn^{\mathsf T}$, with $P^2=P=P^{\mathsf T}$. The neutral flux is $-\kappa P\nabla T$.
+
+If $T=f(\rho)$ then $\nabla T=f'\nabla\rho\parallel n$, so $P\nabla T=0$: a function of density feels no neutral flux.
+
+Dissipation density: $\nabla T\!\cdot\!P\nabla T=|P\nabla T|^2\ge0$.
+\end{minipage}
+\end{frame}
+
+\begin{frame}{In 2D the projected tensor is $\kappa\alpha\begin{pmatrix}1&S\\S&S^2\end{pmatrix}$}
+\small
+With $n=\alpha^{1/2}(-S,1)$:
+\[
+nn^{\mathsf T}=\alpha\begin{pmatrix}S^2&-S\\-S&1\end{pmatrix},\qquad
+P=I-nn^{\mathsf T}=\begin{pmatrix}1-\alpha S^2&\alpha S\\ \alpha S&1-\alpha\end{pmatrix}
+=\alpha\begin{pmatrix}1&S\\S&S^2\end{pmatrix},
+\]
+because $1-\alpha S^2=\alpha(1+S^2-S^2)=\alpha$ and $1-\alpha=\alpha S^2$. Hence
+\[
+\nabla T\cdot P\nabla T=\alpha\,(T_x^2+2S\,T_xT_z+S^2T_z^2)=\alpha\,(T_x+S\,T_z)^2 .
+\]
+The tensor is rank one: only the derivative along the surface, $T_x+ST_z$, enters.
+Write $K=\kappa P$ for the exact 2D Redi tensor.
+\end{frame}
+
+\begin{frame}{Exact and small-slope Redi differ only where $S$ is about 0.3}
+\small
+The small-slope form sets $\alpha=1$; the exact form multiplies it by $\alpha=1/(1+S^2)$. The relative difference is $1-\alpha=S^2/(1+S^2)$.
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[width=7.6cm,height=4.4cm,xlabel={slope $S$},ylabel={$1-\alpha$},xmin=0,xmax=0.6,ymin=0,ymax=0.28,grid=both,grid style={gray!20}]
+\addplot[very thick,cur,domain=0:0.6,samples=60]{x^2/(1+x^2)};
+\addplot[only marks,mark=*,rej] coordinates {(0.1,0.0099) (0.3,0.0826)};
+\node[rej,anchor=north west,font=\scriptsize] at (axis cs:0.31,0.075) {$S=0.3$: 8.3\%};
+\node[rej,anchor=west,font=\scriptsize] (lab01) at (axis cs:0.03,0.13) {$S=0.1$: 1.0\%};
+\draw[rej,thin] (axis cs:0.06,0.12) -- (axis cs:0.1,0.0099);
+\end{axis}
+\end{tikzpicture}
+\end{center}
+The review (\rev{2.1}) states that the two differ only for $S\gtrsim0.3$. The arithmetic above gives the size.
+\end{frame}
+
+\begin{frame}{The operator is minus the gradient of a quadratic functional}
+\small
+\begin{minipage}[c]{0.54\textwidth}
+\footnotesize
+The energy view. Define
+\[
+\Phi(T)=\tfrac12\!\int\!\kappa\alpha\,(T_x+ST_z)^2\,dx\,dz=\tfrac12\!\int\!\nabla T\!\cdot\!K\nabla T .
+\]
+First variation, with no flux through the boundary:
+\[
+\delta\Phi=\int\nabla\delta T\cdot K\nabla T=-\!\int\delta T\;\nabla\!\cdot\!(K\nabla T).
+\]
+So $-\delta\Phi/\delta T=\nabla\!\cdot\!(K\nabla T)$, the Redi operator.
+\end{minipage}\hfill
+\begin{minipage}[c]{0.42\textwidth}
+\begin{tikzpicture}[font=\footnotesize,scale=0.8]
+\draw[-Stealth] (-1.8,0) -- (1.9,0) node[right] {$T$};
+\draw[-Stealth] (0,-0.2) -- (0,2.3) node[above] {$\Phi$};
+\draw[very thick,cur,domain=-1.5:1.5,samples=40] plot (\x,{0.9*\x*\x});
+\fill[rej] (1.1,{0.9*1.21}) circle (2pt);
+\draw[-Stealth,rej,thick] (1.0,1.0) -- (0.4,0.3);
+\node[rej,anchor=west] at (1.15,1.5) {$\dot T=-\delta\Phi/\delta T$};
+\end{tikzpicture}
+\end{minipage}
+\vspace{3pt}
+
+$K$ symmetric and non-negative makes $\Phi\ge0$ and the operator self-adjoint and non-positive, and diffusion runs downhill in $\Phi$. Every discretization in this program starts from a discrete $\Phi$ (Part 4).
+\prep{review \S3.2 (continuum limit), \S4.4 ($\alpha_p$), \S9.3 (the 3D projector).}
+\end{frame}
+
+% ================= PART 3
+\begin{frame}{$S$ is a physical slope; $r$ counts levels crossed per column}
+\small
+\begin{center}
+\begin{tikzpicture}[x=0.85cm,y=0.5cm,font=\footnotesize]
+\foreach \c in {0,1}{\foreach \k in {0,...,7}{\draw[sig!70] (3.2*\c,0.5*\k*2*0.5+0) rectangle (3.2*\c+3.2,0.5*\k+0.5);}}
+\foreach \c in {0,1}{\foreach \k in {0,...,7}{\fill[black!70] (3.2*\c+1.6,0.5*\k+0.25) circle (1.1pt);}}
+\draw[cur,very thick] (0,0) -- (6.4,3.2);
+\fill[cur] (1.6,0.8) circle (2.4pt) node[above left] {$a$};
+\draw[cur,thick,fill=white] (4.8,2.4) circle (2.4pt);
+\draw[dashed] (1.6,0.8) -- (6.8,0.8); \draw[dashed] (4.8,2.4) -- (6.8,2.4);
+\draw[<->,>=Stealth] (6.7,0.8) -- (6.7,2.4);
+\node[anchor=west] at (6.75,1.6) {$S\dx=r\,\dz$};
+\draw[mbrace] (1.6,-0.1) -- (4.8,-0.1) node[midway,below=3pt] {$\dx$};
+\draw[brace] (-0.1,0) -- (-0.1,0.5) node[midway,left=3pt] {$\dz$};
+\node[cur,anchor=west] at (6.8,3.4) {isopycnal};
+\end{tikzpicture}
+\end{center}
+Drawn with $\dx/\dz=6$ and $S=0.5$, so $r=S\dx/\dz=3$: the isopycnal through cell $a$ is 3 levels higher one column over.
+$S$ would be the same on any grid; $r$ depends on the grid, and the legacy limiter acts on $r$, not on $S$.
+\end{frame}
+
+\begin{frame}{ROMS lives at small $S$ and large $r$}
+\small
+\begin{minipage}[c]{0.56\textwidth}
+\begin{tikzpicture}
+\begin{loglogaxis}[width=6.2cm,height=5.0cm,xlabel={slope $S$},ylabel={$r=S\,\dx/\dz$},xmin=0.005,xmax=0.6,ymin=0.05,ymax=60,
+ legend style={at={(0.03,0.97)},anchor=north west,font=\tiny},grid=major,grid style={gray!25}]
+\addplot[very thick,cur,domain=0.005:0.6]{10*x};
+\addplot[very thick,unl,domain=0.005:0.6]{100*x};
+\addplot[thick,rej,dashed,domain=0.005:0.6]{2};
+\draw[sig,dashed] (axis cs:0.3,0.05) -- (axis cs:0.3,60);
+\legend{$\dx/\dz=10$,$\dx/\dz=100$,$r=2$}
+\end{loglogaxis}
+\end{tikzpicture}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.40\textwidth}
+\footnotesize
+Limiter clips at $r>2$, i.e.\ at $S=2\dz/\dx$: 0.2 for $\dx/\dz=10$, 0.02 for 100. Dashed vertical: $S=0.3$, where exact and small-slope Redi differ; there $r=3$ and 30.
+\end{minipage}
+\vspace{3pt}
+
+\small
+Record's BJET numbers: with $\dx=700$\,m the limiter caps the applied slope at $S\le0.089$ in each direction, so even with both at the cap $1-\alpha\le1.6\%$. Exact Redi fixes large $S$; the trouble is large $r$.
+\end{frame}
+
+\begin{frame}{The limiter does three jobs for a local stencil, and locality is what fails}
+\small
+\begin{minipage}[c]{0.56\textwidth}
+\begin{enumerate}\setlength\itemsep{1pt}
+\item[(a)] \emph{Stiffness}: the explicit limit of the rotated biharmonic shrinks by about $(1+r)^4$: 81 at $r=2$, 14\,641 at $r=10$ (an argument).
+\item[(b)] \emph{Representability}: a triad extrapolates the profile over $r\dz$ to find where the isopycnal lands, error $\sim(r\dz)^2T_{zz}$.
+\item[(c)] \emph{Meaning of the coefficient}: $B\sim|u|\dx^3$ is sized for horizontal noise; rotated to the vertical it over-damps $\dz$-scale structure.
+\end{enumerate}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.40\textwidth}
+\begin{tikzpicture}[font=\scriptsize]
+\fill (0,0) circle (1.5pt);
+\draw[sig,very thick] (0,0) -- (3,0) node[right] {sigma};
+\draw[cur,very thick] (0,0) -- (3,2.2) node[right] {isopycnal};
+\draw[rej,very thick] (0,0) -- (3,0.9) node[right] {clipped};
+\end{tikzpicture}
+\end{minipage}
+\vspace{6pt}
+
+When the limiter clips, the diffusion surface lies between the sigma surface and the isopycnal; the difference is diapycnal leakage. Over a slope with flat isopycnals $r$ is the grid's own slope, so it clips exactly where rotation was meant to help. Local triads choose between clipping leakage and truncation leakage plus stiffness.
+\prep{review \S2.1--\S2.3.}
+\end{frame}
+% ================= PART 4
+\begin{frame}{A discrete functional: residuals, weights, and three cells}
+\small
+\begin{minipage}[c]{0.40\textwidth}
+\begin{tikzpicture}[x=1.0cm,y=1cm,font=\footnotesize]
+\foreach \i/\n in {0/1,1.6/2,3.2/3}{\draw (\i,0) rectangle (\i+1.4,0.9); \node at (\i+0.7,0.45) {$T_\n$};}
+\draw[<->,cur,thick] (0.7,1.25) -- (2.3,1.25); \node[cur,above] at (1.5,1.25) {$e_1$};
+\draw[<->,rej,thick] (2.3,-0.35) -- (3.9,-0.35); \node[rej,below] at (3.1,-0.35) {$e_2$};
+\end{tikzpicture}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.56\textwidth}
+$e_1=T_2-T_1$, $e_2=T_3-T_2$, so $e=ET$ with
+$E=\begin{pmatrix}-1&1&0\\0&-1&1\end{pmatrix}$.
+\end{minipage}
+
+\medskip
+With $W=\mathrm{diag}(w_1,w_2)$, $\Phi=\tfrac12(w_1e_1^2+w_2e_2^2)$ and
+\[
+Q=-E^{\mathsf T}WE=-\begin{pmatrix}w_1&-w_1&0\\-w_1&w_1+w_2&-w_2\\0&-w_2&w_2\end{pmatrix},\qquad
+(QT)_2=w_1T_1-(w_1+w_2)T_2+w_2T_3 .
+\]
+With $w_1=w_2=1$ the middle row is the familiar $(1,-2,1)$. The nonlocal operator is this construction with $E$ rows $(-1,c_1,c_2)$ in place of $(-1,1)$.
+\end{frame}
+
+\begin{frame}{$Q$ is symmetric, negative semidefinite, and conservative}
+\small
+\begin{minipage}[c]{0.58\textwidth}
+\begin{itemize}\setlength\itemsep{2pt}
+\item $Q^{\mathsf T}=-E^{\mathsf T}W^{\mathsf T}E=Q$, since $W$ is diagonal.
+\item $T^{\mathsf T}QT=-(ET)^{\mathsf T}W(ET)=-\sum_pw_pe_p^2\le0$ for $w_p\ge0$.
+\item Each row of $E$ sums to $-1+c_1+c_2=0$, so $E\mathbf 1=0$ and $Q\mathbf 1=0$: constants are annihilated.
+\item $Q$ symmetric gives $\mathbf 1^{\mathsf T}Q=0$, so $\sum V(LT)=\mathbf 1^{\mathsf T}QT=0$: tracer is conserved.
+\end{itemize}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.38\textwidth}
+\begin{tikzpicture}[font=\footnotesize,scale=0.8]
+\fill (0,0) circle (2pt) node[below left] {$a$};
+\fill (1.8,0.9) circle (2pt) node[left] {$b_2$};
+\fill (1.8,-0.9) circle (2pt) node[left] {$b_1$};
+\draw[-Stealth,rej,thick] (-0.9,0.5) -- (-0.1,0.1) node[pos=0,above] {$+F$};
+\draw[-Stealth,rej,thick] (1.95,-0.9) -- (2.6,-1.3) node[below] {$-c_1F$};
+\draw[-Stealth,rej,thick] (1.95,0.9) -- (2.6,1.3) node[above] {$-c_2F$};
+\end{tikzpicture}
+\end{minipage}
+\vspace{2pt}
+
+In flux form path $p$ carries $F_p=w_pe_p$, added to $a$ and removed from $b_1,b_2$ in proportions $c_1,c_2$ (the transpose of the interpolation). The total is $F(1-c_1-c_2)=0$. A proof; gate G1 checks it to roundoff.
+\end{frame}
+
+\begin{frame}{$L$ is self-adjoint in the $V$ inner product}
+\small
+Cell volumes differ, so the natural inner product is $\langle a,b\rangle_V=\sum_iV_ia_ib_i=a^{\mathsf T}Vb$. Then
+\[
+\langle La,b\rangle_V=(V^{-1}Qa)^{\mathsf T}Vb=a^{\mathsf T}Qb,\qquad
+\langle a,Lb\rangle_V=a^{\mathsf T}VV^{-1}Qb=a^{\mathsf T}Qb ,
+\]
+equal because $Q=Q^{\mathsf T}$. Moving one $L$ across:
+\[
+\boxed{\langle T,-L(LT)\rangle_V=-\langle LT,LT\rangle_V=-T^{\mathsf T}QV^{-1}QT=-\|LT\|_V^2\le0 .}
+\]
+So for $\partial_tT=-L(LT)$ the variance obeys $\tfrac{d}{dt}\tfrac12\|T\|_V^2=-\|LT\|_V^2$. A proof; gate G1 checks it.
+
+Only the symmetry of $Q$ was used. That is why the weight is one number per path and every design rule is written through $w_p$ and $c$: a rule that edits fluxes afterwards (a $T$-dependent limiter, a one-sided mask) breaks $Q=Q^{\mathsf T}$ and this identity.
+\end{frame}
+
+\begin{frame}{Without symmetry the biharmonic can grow variance: a 2$\times$2 example}
+\small
+Take $V=I$ and a non-symmetric $L$ whose eigenvalues are both $-1$ (it looks like a mild diffusion):
+\[
+L=\begin{pmatrix}-1&3\\0&-1\end{pmatrix},\quad T=\begin{pmatrix}1\\1\end{pmatrix},\quad
+LT=\begin{pmatrix}2\\-1\end{pmatrix},\quad L(LT)=\begin{pmatrix}-5\\1\end{pmatrix}.
+\]
+Then $\langle T,-L(LT)\rangle=-(1\cdot(-5)+1\cdot1)=+4>0$: variance grows. For symmetric $L$ this cannot happen.
+\begin{itemize}\setlength\itemsep{2pt}
+\item This is a generic example, not the project's. The September reassessment (record 9.1, findings 4 and 5) found two asymmetries in the legacy kernel: volume weights that differ between a triad's horizontal and vertical parts, and boundary triads without a partner.
+\item For finding 5 an exact rational counterexample gives $T'(-L^2)T>0$ in the legacy operator.
+\end{itemize}
+\end{frame}
+
+\begin{frame}{The largest eigenvalue of $-L$ limits an explicit step}
+\small
+$-L$ is similar to the symmetric matrix $V^{-1/2}(-Q)V^{-1/2}$, so its eigenvalues are real and $\ge0$. For the 1D level Laplacian $(1,-2,1)\kappa/\dx^2$ acting on $e^{ik\,i\dx}$:
+$\ \lambda=(\kappa/\dx^2)(2-2\cos\xi)\in[0,4]\,\kappa/\dx^2$, $\xi=k\dx$, the maximum at the $2\dx$ wave.
+\begin{itemize}\setlength\itemsep{2pt}
+\item \emph{Gershgorin}: every eigenvalue lies within $\sum_{j\neq i}|a_{ij}|$ of some diagonal entry $a_{ii}$, so $\lambda_{\max}\le\max_i\sum_j|a_{ij}|$. For the level Laplacian this is $4$, attained.
+\item \emph{Review's estimate} (an argument): $\lambda_{\max}$ is of the order of twice the largest diagonal entry of $-L$.
+\item \emph{Time step}: an explicit step is stable when $\Delta t\,\lambda_{\max}$ of the operator stays below a constant that depends on the scheme. That constant is not analysed here for the model's own scheme; the review ran eigenvalues only, not the time-step limit.
+\end{itemize}
+Eigenvalues in the review are of $-L$, in units of $\kappa/\dx^2$.
+\end{frame}
+
+\begin{frame}{For the biharmonic the eigenvalue enters squared}
+\small
+The production operator is $-L(LT)$, with eigenvalues $-\lambda^2$ where $\lambda$ is an eigenvalue of $-L$, in units $\kappa^2/\dx^4=B/\dx^4$.
+\begin{center}
+\begin{tikzpicture}[font=\footnotesize]
+\draw[-Stealth] (0,0) -- (10.0,0) node[right] {$\lambda\ [\kappa/\dx^2]$};
+\foreach \x/\l in {4/4,5/5,8.07/8.07}{\draw (\x*1.1,0.1) -- (\x*1.1,-0.1) node[below] {\l};}
+\fill[sig] (4.4,0) circle (2.5pt); \fill[cur] (5.5,0) circle (2.5pt); \fill[rej] (8.877,0) circle (2.5pt);
+\node[sig,above] at (4.4,0.35) {level Laplacian};
+\node[cur,above] at (5.5,0.95) {largest searched, no blend};
+\draw[cur] (5.5,0.1) -- (5.5,0.8);
+\node[rej,above] at (8.877,0.35) {with the blend};
+\end{tikzpicture}
+\end{center}
+\begin{center}\footnotesize
+\begin{tabular}{@{}lccc@{}}
+\toprule
+$\lambda$ of $-L$ & 4 & 5 & 8.07\\
+stiffness of $-L(L\cdot)$ relative to $\lambda=4$: $(\lambda/4)^2$ & 1 & 1.56 & 4.1\\
+\bottomrule
+\end{tabular}
+\end{center}
+This is arithmetic, not a measurement. The values 5 and 8.07 are the review's largest searched eigenvalues, without and with the blend (4.99 and 8.07).
+\prep{review \S3.2, \S6.1, \S6.3, \S6.6, \S7.5.}
+\end{frame}
+
+% ================= PART 4b: bridge from triads to paths (added 2026-11-23)
+\input{primer_bridge}
+% ================= PART 5
+\begin{frame}{A triad residual: one horizontal and one vertical difference}
+\small
+\begin{minipage}[c]{0.46\textwidth}
+\begin{tikzpicture}[x=0.8cm,y=0.9cm,font=\footnotesize]
+\foreach \y in {0,1,2}{\fill (0,\y) circle (1.6pt); \fill (3,\y) circle (1.6pt);}
+\fill[cur] (0,0) circle (2.5pt) node[above left] {$a$};
+\node[right] at (3.1,-0.25) {$T_{B,k}$}; \node[right] at (3.1,1.15) {$T_{B,k+1}$};
+\draw[sig,dashed] (-0.3,-0.18) -- (3.4,1.6);
+\draw[rej,very thick,-Stealth] (0.1,0) -- (2.9,0) node[midway,below] {horizontal};
+\draw[rej,thick] (3.0,0) -- (3.0,1);
+\draw[cur,thick,fill=white] (3,0.55) circle (2.5pt);
+\node[cur,anchor=west,font=\scriptsize] at (4.0,0.55) {$r\dz$ up};
+\draw[cur,thin] (3.15,0.55) -- (4.0,0.55);
+\end{tikzpicture}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.50\textwidth}
+Want $T(x+\dx,z+S\dx)-T(x,z)\approx\dx\,(T_x+ST_z)$. Take the neighbour column's value $r\dz=S\dx$ above level $k$ by linear interpolation:
+$T\approx(1-r)T_{B,k}+rT_{B,k+1}$.
+\end{minipage}
+\vspace{4pt}
+
+Residual $\times\,\dx$ $=(1-r)T_{B,k}+rT_{B,k+1}-T_{a}=\underbrace{(T_{B,k}-T_a)}_{\approx\dx\,T_x}+r\underbrace{(T_{B,k+1}-T_{B,k})}_{\approx\dz\,T_z}$.
+So $c_1=1-r$ at $b_1=(B,k)$ and $c_2=r$ at $b_2=(B,k+1)$. \emph{Switching} chooses the vertical pair on the side the slope points to: $(k,k{+}1)$ for $S>0$, $(k{-}1,k)$ for $S<0$. For depth see \file{slides/triads\_switching.pdf}.
+\end{frame}
+
+\begin{frame}{For $r>1$ a triad extrapolates and its weights grow like $r^2$}
+\small
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[name=A,width=5.3cm,height=4.2cm,xlabel={$r$},ylabel={$c_2$},xmin=0,xmax=4,ymin=-0.1,ymax=4.1,grid=both,grid style={gray!20},legend style={at={(0.03,0.97)},anchor=north west}]
+\addplot[very thick,rej,domain=0:4,samples=2]{x};
+\foreach \k in {0,1,2,3}{\addplot[very thick,cur,domain=\k:{\k+0.995},samples=2]{x-\k};}
+\legend{triad $c_2=r$}
+\end{axis}
+\begin{axis}[at={(A.east)},xshift=1.9cm,anchor=west,width=5.3cm,height=4.2cm,xlabel={$r$},ylabel={$c_1^2+c_2^2$},xmin=0,xmax=4,ymin=0,ymax=10,grid=both,grid style={gray!20}]
+\addplot[very thick,rej,domain=0:4,samples=60]{1-2*x+2*x^2};
+\foreach \k in {0,1,2,3}{\addplot[very thick,cur,domain=\k:{\k+0.995},samples=30]{1-2*(x-\k)+2*(x-\k)^2};}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+Triad (vermillion): $c_1^2+c_2^2=1-2r+2r^2$, so a Laplacian built from $e^2$ has weights $\sim r^2$, and applied twice $\sim r^4$. Path (blue; uniform grid, planar isopycnals): the bracket moves with $r$, $0\le c\le1$ and $c_1^2+c_2^2\le(c_1+c_2)^2=1$. At $r=2.5$: triad 8.5, path 0.5.
+\end{frame}
+
+\begin{frame}{The limiter caps $r$ at 2, and the clipped operator leaks}
+\small
+\begin{center}
+\includegraphics[width=0.92\textwidth]{figs_redi_nonlocal/fig_r_sweep.pdf}
+\end{center}
+Largest eigenvalue of $-L$ ($\kappa/\dx^2$): nonlocal 3.85, 3.84, 3.58 at $r=0.5,\,2.5,\,10.5$; unlimited triads 4.3, 25.2, 448.9; clipped triads 4.27, 16.14, 16.14.
+Leakage at $r=2.5$: $6.1\times10^{-5}$ nonlocal against 0.195 clipped. Clipping bounds the eigenvalue at 16.14 and costs leakage; with no limiter the eigenvalue grows to 448.9 at $r=10.5$.
+\prep{review \S2.2, \S2.3, \S3.3 (and its schematic S3).}
+\end{frame}
+
+% ================= PART 6
+\begin{frame}{A path searches the neighbour column for the matching density}
+\small
+\begin{minipage}[c]{0.50\textwidth}
+\begin{tikzpicture}[x=1cm,y=1cm,font=\footnotesize]
+\draw[sig] (0,0.3) rectangle (2.4,1.2); \draw[sig,fill=cur!10] (0,1.2) rectangle (2.4,2.2); \draw[sig] (0,2.2) rectangle (2.4,3.2);
+\draw[sig] (2.4,0.3) rectangle (4.8,1.5); \draw[sig] (2.4,1.5) rectangle (4.8,2.9); \draw[sig] (2.4,2.9) rectangle (4.8,3.9);
+\fill[cur] (1.2,1.7) circle (2.5pt) node[below right=1pt] {$a$};
+\fill (3.6,0.9) circle (2pt) node[right=3pt] {$b_1$};
+\fill (3.6,2.2) circle (2pt) node[right=3pt] {$b_2$};
+\draw[cur,very thick] (1.2,1.7) -- (3.6,1.50);
+\draw[cur,thick,fill=white] (3.6,1.50) circle (2.5pt);
+\node[cur,anchor=south] at (3.1,1.58) {$z_{\rm land}$};
+\draw[cur,dashed] (0.1,1.78) -- (4.7,1.35);
+\end{tikzpicture}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.46\textwidth}
+\footnotesize
+Require interpolated density equal to $\rho_a$ with $c_2=1-c_1$:
+$c_1\rho_{b_1}+c_2\rho_{b_2}=\rho_a$, so
+\[
+c_1=\frac{\rho_a-\rho_{b_2}}{\rho_{b_1}-\rho_{b_2}},\quad z_{\rm land}=c_1z_{b_1}+c_2z_{b_2}.
+\]
+$S_p=(z_{\rm land}-z_a)/\dx$ is geopotential. $0\le c_1,c_2\le1$ whenever $\rho_a$ lies between $\rho_{b_2}$ and $\rho_{b_1}$: always interpolation.
+\end{minipage}
+\vspace{3pt}
+
+\small
+\textbf{Rule N1.} If $\rho_a$ is lighter than the neighbour's top centre or denser than its bottom centre there is no match; the path is dropped, $w_p=0$ (zero flux where there is no match).
+\end{frame}
+
+\begin{frame}{The residual, the scatter, and the exact null vector $T=a+b\rho$}
+\small
+Residual $e_p=c_1T_{b_1}+c_2T_{b_2}-T_a$; flux $F_p=w_pe_p$ goes $+F_p$ to $a$, $-c_1F_p$ to $b_1$, $-c_2F_p$ to $b_2$.
+For $T=A+B\rho$:
+\[
+e_p=A+B(c_1\rho_{b_1}+c_2\rho_{b_2})-A-B\rho_a=0\quad\text{by the definition of }c_1,
+\]
+so every residual vanishes and $L(A+B\rho)=0$ on any grid at any slope (a proof; gate G3, $\le1.2\times10^{-15}$).
+\vspace{2pt}
+
+For nonlinear $f$, $T=f(\rho)$: with $\delta\rho=\rho_{b_1}-\rho_{b_2}$, Taylor expansion about $\rho_a$ ($\rho_{b_1}-\rho_a=c_2\delta\rho$, $\rho_{b_2}-\rho_a=-c_1\delta\rho$) gives
+\[
+e_p=c_1f(\rho_{b_1})+c_2f(\rho_{b_2})-f(\rho_a)\approx\tfrac12\,c_1c_2\,(\delta\rho)^2f'' ,
+\]
+the linear-interpolation error of $f$. That residual is what the leakage gates measure. N1 is chosen because it keeps the null vector exact.
+\end{frame}
+
+\begin{frame}{A path is a switching triad with the W-point moved}
+\small
+\begin{center}
+\includegraphics[width=0.78\textwidth]{figs_redi_nonlocal/fig_paths.pdf}
+\end{center}
+Five sigma columns over a sloping bottom, planar isopycnals of slope 0.33. (a) Paths from column 2 into column 3: eight of 12 launch cells have a partner; crosses mark the four with none (N1). (b) A triad must extrapolate to reach the landing point.
+One weight per path keeps the structure of Part 4. For $r\le1$ the triad's bracket is the true bracket and the operators coincide (with $\alpha=1$, constant $\kappa$, uniform grid, interior rows; gate G4, $4\times10^{-16}$; 0.57 at $r=1.5$).
+\prep{review \S3.1, \S3.3, \S6.2, \S9.2 (rule N1).}
+\end{frame}
+% ================= PART 7
+\begin{frame}{Each path stands for a thickness $\omega$; the trapezoid rule supplies it}
+\small
+\begin{minipage}[c]{0.46\textwidth}
+\begin{tikzpicture}
+\begin{axis}[width=4.8cm,height=3.5cm,xmin=0,xmax=4.2,ymin=0,ymax=1.15,axis x line=bottom,axis y line=left,xtick={0,1,1.8,3.2,4.2},xticklabels={$x_0$,$x_1$,$x_2$,$x_3$,$x_4$},ytick={0,1},clip=false]
+\addplot[very thick,sig] coordinates {(0,1) (1,0)};
+\addplot[very thick,cur] coordinates {(0,0) (1,1) (1.8,0)};
+\addplot[very thick,rej] coordinates {(1,0) (1.8,1) (3.2,0)};
+\addplot[very thick,unl] coordinates {(1.8,0) (3.2,1) (4.2,0)};
+\draw[dashed] (axis cs:1.8,0) -- (axis cs:1.8,1);
+\end{axis}
+\end{tikzpicture}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.50\textwidth}
+\footnotesize
+Replace $f$ by its piecewise-linear interpolant $\sum_if_i\varphi_i$ (hat functions). Then
+\[
+\int f\approx\sum_if_i\omega_i,\quad \omega_i=\int\varphi_i=\tfrac12(h_{i-1}+h_i),
+\]
+with $h_i=x_{i+1}-x_i$ the node spacing, so $\omega_2=\tfrac12(x_3-x_1)$ for the node $x_2$ (vermillion). Exact for the hat functions themselves.
+\end{minipage}
+
+\vspace{4pt}\small
+Why the weight needs it: $w_pe_p^2\approx\kappa\alpha\,\omega_p\,\dx\,(DT)^2$ with $e_p\approx\pm\dx\,DT$, $D=\partial_x+S\partial_z$. The merged-list weights sum to about the layer thickness, so $\tfrac12\sum_pw_pe_p^2\to\tfrac12\!\int\!\kappa\alpha(T_x+ST_z)^2$: the review's $w_p=\kappa_p\alpha_p\gamma_p\omega_p/\dx$ (an argument, checked by gates G8, G9, G12).
+\end{frame}
+
+\begin{frame}{The merged node list: both columns' nodes sorted by density}
+\small
+\begin{minipage}[c]{0.52\textwidth}
+\begin{tikzpicture}[x=1cm,y=0.72cm,font=\scriptsize]
+\draw[thick] (0,0) -- (0,6.3); \draw[thick] (4,0) -- (4,6.3);
+\node at (0,-0.4) {column $L$}; \node at (4,-0.4) {column $R$};
+\foreach \yl/\yr in {0.7/0.9,1.9/2.3,3.0/3.6,4.2/4.7,5.5/5.8}{\draw[sig] (0,\yl) -- (4,\yr);}
+\foreach \y in {0.7,3.0,5.5}{\node[nd] at (0,\y) {};}
+\foreach \y in {2.3,4.7}{\node[snd] at (4,\y) {};}
+\foreach \y in {1.9,4.2}{\node[ond] at (0,\y) {};}
+\foreach \y in {0.9,3.6,5.8}{\node[ond] at (4,\y) {};}
+\foreach \y/\n in {1.3/1,2.5/2,3.6/3,4.85/4}{\node[fill=white,inner sep=1pt] at (2,\y) {$n{=}\n$};}
+\draw[brace] (-0.15,0.7) -- (-0.15,1.9); \node[anchor=east] at (-0.3,1.3) {$h_L^{(1)}$};
+\draw[mbrace] (4.15,0.9) -- (4.15,2.3); \node[anchor=west] at (4.3,1.6) {$h_R^{(1)}$};
+\end{tikzpicture}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.44\textwidth}
+\footnotesize
+Filled symbols: a column's own nodes; open: where the other column's node densities land. Grey lines join equal densities. Consecutive lines bound a sublayer $n$.
+
+Each column gives the sublayer a thickness, $h_L^{(n)}$ and $h_R^{(n)}$; the pair counts with
+\[
+h^{(n)}=\frac{2h_L^{(n)}h_R^{(n)}}{h_L^{(n)}+h_R^{(n)}}.
+\]
+A node's weight is half of each adjacent sublayer: $\omega=\tfrac12(h^{(n-1)}+h^{(n)})$.
+\end{minipage}
+\end{frame}
+
+\begin{frame}{The harmonic mean never lets a thin layer count as thick}
+\small
+\begin{minipage}[c]{0.52\textwidth}
+\begin{tikzpicture}
+\begin{axis}[width=5.8cm,height=4.4cm,xlabel={$t=h_L/h_R$},ylabel={mean$/h_R$},xmin=0,xmax=10,ymin=0,ymax=5.5,grid=both,grid style={gray!20},legend style={at={(0.03,0.97)},anchor=north west}]
+\addplot[very thick,rej,domain=0:10,samples=2]{(1+x)/2};
+\addplot[very thick,cur,domain=0:10,samples=80]{2*x/(1+x)};
+\addplot[dashed,sig,domain=0:10,samples=2]{2};
+\legend{arithmetic,harmonic,$2h_R$}
+\end{axis}
+\end{tikzpicture}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.44\textwidth}
+\includegraphics[width=\textwidth]{figs_redi_nonlocal/fig_weight_contrast.pdf}
+\end{minipage}
+
+\footnotesize
+$\dfrac{2ab}{a+b}\le\dfrac{2ab}{\max(a,b)}=2\min(a,b)$: the harmonic mean is at most twice the thinner side and is zero if either side is zero (MOM6 makes the same choice, Shao, Adcroft, Hallberg \& Griffies 2020, eq.\ 30). Right: the eigenvalue of $-L$ against the stratification contrast: launch-cell weight 3.90 to 26.65 at contrast 100; merged list with harmonic mean 3.69--3.90.
+\end{frame}
+
+\begin{frame}{Launch-only weights fail: a landing interval can receive 0 or 2 landings}
+\small
+\begin{minipage}[c]{0.46\textwidth}
+\begin{tikzpicture}[x=0.72cm,y=0.78cm,font=\scriptsize]
+\draw[thick] (0,0.6) -- (0,5.0); \draw[thick] (4,0.6) -- (4,5.0);
+\node at (0,0.2) {column $A$}; \node at (4,0.2) {column $B$};
+\foreach \ya/\yb in {4.0/4.06,3.2/2.70,2.4/2.20,1.6/1.54}{\draw[cur,-Stealth] (0,\ya) -- (3.92,\yb); \node[ond] at (4,\yb) {};}
+\foreach \y in {4.0,3.2,2.4,1.6}{\node[nd,fill=cur] at (0,\y) {};}
+\foreach \y in {4.6,3.7,2.8,1.9,1.0}{\node[snd] at (4,\y) {};}
+\node[anchor=west] at (4.3,4.15) {1}; \node[rej,anchor=west] at (4.3,3.25) {\textbf{0}};
+\node[rej,anchor=west] at (4.3,2.35) {\textbf{2}}; \node[anchor=west] at (4.3,1.45) {1};
+\node[anchor=west,align=left] at (4.3,5.0) {landings\\ per interval};
+\end{tikzpicture}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.50\textwidth}
+Each launch cell of $A$ deposits its whole weight at one landing point in $B$ (open circles). Where layer thickness differs between the columns an interval between two centres of $B$ receives 0 or 2 landings.
+\end{minipage}
+
+\vspace{4pt}
+The couplings of a cell to its left and right neighbours then differ by $O(\dx)$; multiplied by a $1/\dx$ term this is an $O(1)$ pointwise error. Two launch-only weights failed this way in gate G9 (Part 9 explains how a gate sees it). The merged list counts every sublayer once from each side and removes it.
+\end{frame}
+
+\begin{frame}{Launch-only weights stall at order 0; the merged list converges}
+\small
+\begin{center}
+\includegraphics[width=0.84\textwidth]{figs_redi_nonlocal/fig_convergence.pdf}
+\end{center}
+(a) Planar isopycnals: order 2.00, 2.00, 1.98 at $r=0.5,\,2.5,\,10.5$ (gate G8). (b) Curved isopycnals, $x$-varying stratification, sloping stretched grid (gate G9): the two launch-only weights stall at $4.4\times10^{-2}$ (order $-0.00$ and $-0.02$); the merged list reaches $1.9\times10^{-3}$ at order 1.80, which Part 9 traces to node crossings.
+\end{frame}
+
+\begin{frame}{The end term: the outer half-cell that the trapezoid rule does not cover}
+\small
+\begin{minipage}[c]{0.46\textwidth}
+\begin{tikzpicture}[x=0.62cm,y=1.1cm,font=\scriptsize]
+\fill[cur!15] (0,1.0) rectangle (2.0,1.6);
+\draw[sig] (0,1.0) rectangle (2.0,2.2); \draw[sig] (0,2.2) rectangle (2.0,3.3);
+\draw[thick] (0,1.0) -- (2.0,1.0);
+\fill[cur] (1.0,1.6) circle (2.2pt); \fill (1.0,2.75) circle (1.3pt);
+\draw[brace] (-0.1,1.0) -- (-0.1,1.6) node[midway,left=2pt] {$h_{\rm out}$};
+\foreach \a/\b in {0/0.35,0.35/0.75,0.75/1.2,1.2/1.75,1.75/2.4,2.4/3.1}{\draw[sig] (3.4,\a) rectangle (5.4,\b);}
+\draw[thick] (3.4,0) -- (5.4,0);
+\fill[rej!25] (3.4,0.77) rectangle (5.4,1.2);
+\draw[cur,very thick] (1.0,1.6) -- (4.4,1.0); \draw[cur,thick,fill=white] (4.4,1.0) circle (2pt);
+\draw[mbrace] (5.55,0) -- (5.55,1.0) node[midway,right=2pt] {$d_o$};
+\node[rej,anchor=east] at (3.3,1.0) {$h_{\rm rec}$};
+\draw[-Stealth,thick] (4.4,1.1) -- (4.4,3.2); \node[anchor=west] at (4.5,2.7) {$d_{\rm in}$};
+\end{tikzpicture}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.50\textwidth}
+\footnotesize
+The node at each end of the common density range has an uncovered outer half-cell. It gets the extra weight
+\[
+\omega_{\rm end}=\max\big(\min(h_{\rm out},d_o,d_{\rm in},h_{\rm rec}),0\big),
+\]
+$h_{\rm out}$: its own outer half-cell; $d_o$: the other column's thickness beyond that density; $d_{\rm in}$: its thickness on the inner side, up to its last centre; $h_{\rm rec}$: its quadrature thickness at the landing point.
+\end{minipage}
+
+\vspace{3pt}\small
+Together they give continuity, locality, a stiffness bound and exactness for identical flat columns. The term is design reasoning, not a derivation, and was wrong three times (v1 to v3) before v4. Details: \rev5.
+\end{frame}
+
+\begin{frame}{$\gamma$ converts the quadrature thickness into the cell thickness}
+\small
+\begin{minipage}[c]{0.36\textwidth}
+\begin{tikzpicture}[x=0.75cm,y=0.7cm,font=\scriptsize]
+\draw[sig] (0,0) rectangle (2.2,1.0); \draw[sig] (0,1.0) rectangle (2.2,2.6); \draw[sig] (0,2.6) rectangle (2.2,3.8);
+\node at (0.7,0.5) {$h_1$}; \node at (0.7,1.8) {$\Hz=h_2$}; \node at (0.7,3.2) {$h_3$};
+\fill (1.8,0.5) circle (1.3pt); \fill (1.8,1.8) circle (1.8pt); \fill (1.8,3.2) circle (1.3pt);
+\draw[rej,thick] (2.5,1.15) -- (2.5,2.5); \draw[rej] (2.4,1.15) -- (2.6,1.15); \draw[rej] (2.4,2.5) -- (2.6,2.5);
+\node[rej,anchor=west] at (2.6,1.82) {$h_q$};
+\end{tikzpicture}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.60\textwidth}
+\footnotesize
+The tendency divides by the cell volume $\dx\,\Hz$, but the trapezoid weight stands on centre spacings: $h_q=\tfrac12\cdot\tfrac{h_1+h_2}2+\tfrac12\cdot\tfrac{h_2+h_3}2=\tfrac14(h_1+2h_2+h_3)$.
+\[
+\frac{h_q}{\Hz}-1=\frac{h_1-2h_2+h_3}{4h_2}.\ \text{(a second difference)}
+\]
+At the top cell $h_q=\tfrac14(h_{N-1}+3h_N)$, so $h_q/\Hz-1=\tfrac14(h_{N-1}/h_N-1)$.
+\end{minipage}
+
+\vspace{3pt}\small
+In the interior the first-order terms cancel; in end cells they do not. Without $\gamma$ identical flat columns give $h_q/\Hz$ times the level Laplacian: 3--18\% too strong in the top and bottom cells of a ROMS grid, eigenvalue 4.7 instead of 4 (a bottom pair with thickness ratio 1.70 gives $0.70/4\approx17.5\%$). $\gamma_p$ is the mean of $\Hz/h_q$ at launch and landing.
+\prep{review \S4.1, \S4.3, \S5 (and schematics S4, S5), G7, G9.}
+\end{frame}
+% ================= PART 8
+\begin{frame}{$L$ must be continuous in density, so factors are symmetric at a tie}
+\small
+\begin{minipage}[c]{0.40\textwidth}
+\begin{tikzpicture}[x=1cm,y=1cm,font=\scriptsize]
+\draw[thick] (0,0) -- (0,3.4); \draw[thick] (2.6,0) -- (2.6,3.4);
+\node at (0,-0.3) {$A$}; \node at (2.6,-0.3) {$B$};
+\node[nd,fill=cur] at (0,1.7) {}; \node[above left] at (0,1.7) {$a$};
+\node[snd,fill=rej] at (2.6,1.7) {}; \node[above right] at (2.6,1.7) {$a'$};
+\draw[<->,thick] (0.1,1.7) -- (2.5,1.7) node[midway,above] {$\rho_a=\rho_{a'}$};
+\node[font=\scriptsize,align=center] at (1.3,0.7) {$e_p=T_{a'}-T_a$\\ $e_{p'}=-e_p$};
+\end{tikzpicture}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.56\textwidth}
+\footnotesize
+Density evolves, so $L$ is a function of time through $\rho$; a jump when two node densities cross is a discontinuous coefficient.
+At a tie the path of $a$ lands on $a'$ and back, with opposite residuals, so equal squares.
+\end{minipage}
+
+\vspace{3pt}\small
+The nodes swap rank in the merged list, hence swap quadrature weights $\omega_1,\omega_2$. The energy $\tfrac12(\kappa_a\omega_1+\kappa_{a'}\omega_2)e^2$ becomes $\tfrac12(\kappa_a\omega_2+\kappa_{a'}\omega_1)e^2$; the change is $\tfrac12(\kappa_a-\kappa_{a'})(\omega_1-\omega_2)e^2$. It vanishes only if every factor other than $\omega$ is the same for both paths.
+\textbf{Symmetry rule:} only $\omega$ may belong to the launch node alone. The launch/landing mean $\kappa_p=\tfrac12(\kappa_{\rm launch}+c_1\kappa_{b_1}+c_2\kappa_{b_2})$ obeys it: at a tie the landing point is the other node, so both paths get $\tfrac12(\kappa_a+\kappa_{a'})$.
+\end{frame}
+
+\begin{frame}{Measured: launch-level $\kappa$ jumps at a crossing, the mean does not}
+\small
+\begin{center}
+\includegraphics[width=0.86\textwidth]{figs_redi_nonlocal/fig_continuity.pdf}
+\end{center}
+One entry of $L\dx^2$ as one node density passes through an event. (a) Two node densities cross: $\kappa$ at the launch level (vermillion) jumps by 0.424, the launch/landing mean (blue) changes by $2.4\times10^{-7}$ across $\pm10^{-7}$. (b) The common density range shrinks to nothing: the half-cell end term v1 jumps by 0.481, the four-term minimum by $2.9\times10^{-7}$.
+\end{frame}
+
+\begin{frame}{Gate G13 tells a jump from a continuous change by refining the step}
+\small
+\begin{minipage}[c]{0.52\textwidth}
+\begin{tikzpicture}
+\begin{axis}[width=5.8cm,height=4.4cm,xmode=log,ymode=log,xlabel={density step $\epsilon$},ylabel={largest increment of $L$},xmin=1e-6,xmax=1e-1,ymin=1e-7,ymax=3,grid=major,grid style={gray!25},legend style={at={(0.03,0.97)},anchor=north west}]
+\addplot[very thick,cur,domain=1e-6:1e-1]{3*x};
+\addplot[very thick,rej,domain=1e-6:1e-1]{0.4};
+\legend{continuous,jump}
+\end{axis}
+\end{tikzpicture}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.44\textwidth}
+\footnotesize
+Schematic. A continuous $L$ has increments that shrink with the step; a jump does not.
+
+G13 follows random straight paths in density space and subdivides the largest increments 16-fold: a continuous operator's largest increment falls 16-fold (ratio $1/16=0.0625$), a jump not at all (ratio 1). Measured ratio 0.065.
+\end{minipage}
+\vspace{4pt}
+
+\small
+G13 also runs named events and random exact ties. Worst jump: $7\times10^{-7}$ for a density change of $2\times10^{-7}$, where the rejected rules give 0.06--0.48. G13 was added after review round 1, and extended with the random paths after round 2 had passed a weight that jumps when an interpolation coefficient crosses 0.25.
+\prep{review \S4.2, \S4.3, \S4.5, \S5.2, \S6.7.}
+\end{frame}
+
+% ================= PART 9
+\begin{frame}{Order of accuracy is read from a log-log plot of a manufactured error}
+\small
+\begin{minipage}[c]{0.52\textwidth}
+\begin{tikzpicture}
+\begin{loglogaxis}[width=5.8cm,height=4.6cm,xlabel={$N$ (resolution)},ylabel={max error of $LT$},xmin=30,xmax=600,ymin=1e-4,ymax=3,xtick={50,100,200,500},xticklabels={50,100,200,500},grid=major,grid style={gray!25},legend style={at={(0.97,0.97)},anchor=north east}]
+\addplot[very thick,cur,domain=32:512]{40/x^2};
+\addplot[very thick,alt,domain=32:512]{3/x};
+\addplot[very thick,rej,domain=32:512]{0.05};
+\legend{order 2,order 1,order 0 (stall)}
+\end{loglogaxis}
+\end{tikzpicture}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.44\textwidth}
+\footnotesize
+Truncation error $\varepsilon=L_hT-LT=O(h^p)$: the scheme is \emph{consistent} if $\varepsilon\to0$ and has \emph{order} $p$.
+
+\emph{Manufactured solution}: choose $T$ and $\rho$, compute $LT$ exactly (symbolically), and compare. Order from two resolutions: $p=\log_2(e_h/e_{h/2})$.
+\end{minipage}
+\vspace{4pt}
+
+\small
+Worked reading: gate G8, $r=0.5$: errors $1.734\times10^{-2}$, $4.358\times10^{-3}$, $1.091\times10^{-3}$ on successive refinements; $4.358/1.091=3.99$, so $p=\log_2 3.99=2.00$. A stalled error (order 0) is a gate failure, as for the launch-only weights.
+\end{frame}
+
+\begin{frame}{The interpolation error has a kink where the landing point hits a node}
+\small
+\begin{minipage}[c]{0.56\textwidth}
+\begin{tikzpicture}
+\begin{axis}[width=6.4cm,height=4.2cm,xlabel={landing position $z/h$ (nodes at integers)},ylabel={$c_1c_2$},xmin=0,xmax=3,ymin=0,ymax=0.32,xtick={0,1,2,3},grid=both,grid style={gray!20}]
+\foreach \k in {0,1,2}{\addplot[very thick,cur,domain=\k:{\k+1},samples=30]{(x-\k)*(1-(x-\k))};}
+\end{axis}
+\end{tikzpicture}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.40\textwidth}
+\footnotesize
+Within a bracket of thickness $h$, with $t$ the fractional position, $c_1c_2=t(1-t)$. It is largest ($\tfrac14$) mid-bracket and goes to zero linearly at a node: $c_1c_2\approx|\delta|/h$, a kink.
+\end{minipage}
+\vspace{4pt}
+
+\small
+Why $c_1c_2$ matters: linear interpolation of a smooth $T$ leaves the error $q=\tfrac12c_1c_2\,\dz^2T_{zz}$. A residual is $e_p=\pm\dx\,DT+q$ with $D=\partial_x+S\partial_z$.
+\end{frame}
+
+\begin{frame}{Mirror landings cancel on a uniform grid, not at a node on a stretched grid}
+\small
+For the two paths across one face, one launched from each side, $e_{LR}=+\dx\,DT+q_{LR}$ and $e_{RL}=-\dx\,DT+q_{RL}$. In $\Phi$ the squares give $\dx^2(DT)^2$ (the Redi form), $q^2$ (a vertical fourth-derivative term, harmless), and the cross terms
+\[
++\dx\,DT\,q_{LR}-\dx\,DT\,q_{RL}\ \propto\ (c_1c_2)_{LR}-(c_1c_2)_{RL}.
+\]
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[name=U,width=4.9cm,height=3.2cm,title={(a) uniform grid},xlabel={$\delta/h$},ymin=0,ymax=0.32,xmin=-1,xmax=1,ylabel={$c_1c_2$},grid=both,grid style={gray!20}]
+\addplot[very thick,cur,domain=-1:0,samples=30]{-x*(1+x)};\addplot[very thick,cur,domain=0:1,samples=30]{x*(1-x)};
+\addplot[only marks,mark=*,rej] coordinates {(0.4,0.24)};\addplot[only marks,mark=*,unl] coordinates {(-0.4,0.24)};
+\end{axis}
+\begin{axis}[at={(U.east)},xshift=1.4cm,anchor=west,width=4.9cm,height=3.2cm,title={(b) stretched, near a node},xlabel={$\delta/h$},ymin=0,ymax=0.32,xmin=-1,xmax=1,grid=both,grid style={gray!20}]
+\addplot[very thick,cur,domain=-0.7:0,samples=30]{-(x/0.7)*(1+x/0.7)};\addplot[very thick,cur,domain=0:1,samples=30]{x*(1-x)};
+\addplot[only marks,mark=*,rej] coordinates {(0.15,0.1275)};\addplot[only marks,mark=*,unl] coordinates {(-0.1,0.1224)};
+\end{axis}
+\end{tikzpicture}
+\end{center}
+\footnotesize
+Vermillion: path launched from the left; green: from the right. (a) Landings are mirror images ($f$ and $1-f$): equal $c_1c_2$, the cross terms cancel. (b) Landings within $O(h)$ of a node straddle the kink; the difference is of order one times the distance, so a first-order error survives at those levels (an argument, checked numerically by gates G8, G14). Positions in (b) are illustrative.
+\end{frame}
+
+\begin{frame}{Measured: first order at node crossings, second order elsewhere}
+\small
+\begin{center}
+\includegraphics[width=0.86\textwidth]{figs_redi_nonlocal/fig_node_crossing.pdf}
+\end{center}
+ROMS-like stretching, planar isopycnals of slope 1, $T=z^2$. Error of $LT$ at an $r=1$ crossing: $2.9\%,\,2.5\%,\,1.8\%,\,1.0\%$ at $N=30,\,60,\,100,\,200$; $N\times$error 1.50, 1.89, 2.11 at $N=60,\,120,\,240$, towards the reviewer's analytic $z_{ss}/(2z_s)=2.34$. Away from crossings the order is 1.99. It does not reach solutions: gate G11's grid has such crossings and its solution error converges at order 2.0.
+\end{frame}
+
+\begin{frame}{The composite $-L(LT)$ is not pointwise consistent, yet solutions converge}
+\small
+\begin{minipage}[c]{0.50\textwidth}
+The first-pass error $\varepsilon_1=L_hT-LT$ is $O(h^2)$ but varies at the grid scale, say $\varepsilon_{1,i}=a\,h^2(-1)^i$. The second pass divides by $h^2$:
+\[
+(L_h\varepsilon_1)_i=\frac{\varepsilon_{i+1}-2\varepsilon_i+\varepsilon_{i-1}}{h^2}=-4a(-1)^i,
+\]
+which is $O(1)$ however fine the grid. On the curved test the composite's pointwise error stays at 16--62\%.
+
+In a solution of $(I+t_BL_h^2)u=f$ the operator sits inside an inverse, and symmetry lets the proof move the troublesome $L_h$ off $\varepsilon_1$ (next two frames).
+\end{minipage}\hfill
+\begin{minipage}[c]{0.46\textwidth}
+\includegraphics[width=\textwidth]{figs_redi_nonlocal/fig_biharmonic.pdf}
+\end{minipage}
+
+\vspace{3pt}\footnotesize
+Vermillion: composite error 0.62, 0.24, 0.16, 0.31 at $n_x=16$ to 128, no convergence. Blue: solution error, order 2.02 at $t_B=10^{-5}$ and $10^{-3}$ (gate G11).
+\end{frame}
+
+\begin{frame}{Solutions converge: the bound, step 1 (set-up and the identity)}
+\small
+Let $L$ be exact, $L_h$ discrete and symmetric ($\langle L_ha,b\rangle_V=\langle a,L_hb\rangle_V$), $T$ smooth, $f=T+t_BL^2T$. Solve $(I+t_BL_h^2)u=f$, and write $e=u-T$,
+\[
+\varepsilon_1=L_hT-LT,\qquad \varrho=L_h(LT)-L(LT).
+\]
+Then $L_hL_hT-LLT=L_h(LT+\varepsilon_1)-LLT=L_h\varepsilon_1+\varrho$, and
+\[
+(I+t_BL_h^2)(T+e)=T+t_BL^2T\ \Longrightarrow\ e+t_BL_h^2e=-t_B\,(L_h\varepsilon_1+\varrho).
+\]
+Take the $V$ inner product with $e$, and move one $L_h$ off $\varepsilon_1$ onto $e$ \textbf{using symmetry}:
+\[
+\|e\|^2+t_B\|L_he\|^2=-t_B\langle\varepsilon_1,L_he\rangle-t_B\langle\varrho,e\rangle .
+\]
+(\file{math\_supplement.md} calls the second truncation error $r$; the review and this primer write $\varrho$, since $r$ is the grid slope ratio.)
+\end{frame}
+
+\begin{frame}{Solutions converge: the bound, step 2 (the inequality)}
+\small
+Bound the right side, using $-t_B\langle\varrho,e\rangle\le t_B\|\varrho\|\|e\|$ and $-t_B\langle\varepsilon_1,L_he\rangle\le t_B\|\varepsilon_1\|\|L_he\|\le t_B\|L_he\|^2+\tfrac{t_B}{4}\|\varepsilon_1\|^2$ (using $xy\le x^2+y^2/4$). The $t_B\|L_he\|^2$ cancels the left side:
+\[
+\|e\|^2\le\tfrac{t_B}{4}\|\varepsilon_1\|^2+t_B\|\varrho\|\,\|e\|,
+\quad\text{so}\quad
+\|e\|\le\frac{t_B\|\varrho\|+\sqrt{t_B^2\|\varrho\|^2+t_B\|\varepsilon_1\|^2}}{2}.
+\]
+With $\sqrt{x+y}\le\sqrt x+\sqrt y$:
+\[
+\boxed{\|e\|_V\le t_B\|\varrho\|_V+\tfrac{\sqrt{t_B}}2\,\|\varepsilon_1\|_V .}
+\]
+Both terms are single-pass truncation errors of smooth fields, and both converge. $L_h\varepsilon_1$, which does not converge, never appears in the bound. A proof (gate G11 checks it; review round 2 checked it line by line).
+\vspace{2pt}
+
+The bound is loose: 4.5 times the actual error at $t_B=10^{-5}$, 224 times at $10^{-3}$. The reviewer adds that convergence needs the first pass to be consistent, which symmetry alone does not give.
+\prep{review \S3.2, \S6.5, \S6.6, \S8 (known limits), G8, G9, G11, G14.}
+\end{frame}
+% ================= PART 10
+\begin{frame}{Conditioning: in a weak layer the landing depth swings with density noise}
+\small
+\begin{minipage}[c]{0.60\textwidth}
+\begin{tikzpicture}[x=0.6cm,y=0.8cm,font=\scriptsize]
+\begin{scope}
+\node at (1.6,3.55) {stratified};
+\draw[-Stealth] (0,0) -- (3.4,0) node[right] {$\rho$}; \draw[-Stealth] (0,0) -- (0,3.2) node[above] {$z$};
+\draw[very thick,cur] (0.3,0.4) -- (2.9,2.8); \fill (0.3,0.4) circle (1.5pt) node[left] {$b_2$}; \fill (2.9,2.8) circle (1.5pt) node[right] {$b_1$};
+\fill[rej!30,opacity=0.7] (1.45,0) rectangle (1.75,3.1);
+\draw[rej,thick] (1.45,1.6) -- (1.75,1.6);
+\node[rej] at (1.6,-0.35) {$\delta\rho$};
+\end{scope}
+\begin{scope}[xshift=4.3cm]
+\node at (1.6,3.55) {weakly stratified};
+\draw[-Stealth] (0,0) -- (3.4,0) node[right] {$\rho$}; \draw[-Stealth] (0,0) -- (0,3.2) node[above] {$z$};
+\draw[very thick,cur] (1.3,0.4) -- (1.9,2.8); \fill (1.3,0.4) circle (1.5pt) node[left] {$b_2$}; \fill (1.9,2.8) circle (1.5pt) node[right] {$b_1$};
+\fill[rej!30,opacity=0.7] (1.45,0) rectangle (1.75,3.1);
+\draw[rej,thick] (1.45,1.2) -- (1.75,2.0);
+\node[rej] at (1.6,-0.35) {$\delta\rho$};
+\end{scope}
+\end{tikzpicture}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.36\textwidth}
+\footnotesize
+Same density shift $\delta\rho$ (shaded). The landing point moves $\delta\rho/(\rho_{b_1}-\rho_{b_2})$ of a cell: little on the left, a large part of a cell on the right.
+\end{minipage}
+
+\vspace{3pt}\small
+From $c_1=(\rho_a-\rho_{b_2})/(\rho_{b_1}-\rho_{b_2})$: $\ \partial c_1/\partial\rho_a=1/(\rho_{b_1}-\rho_{b_2})$. Conditioning is the size of this sensitivity. As the step goes to zero it grows like 1/step, although the operator stays bounded, symmetric and dissipative (a proof).
+\end{frame}
+
+\begin{frame}{Measured: sensitivity of $L$ to density, without and with the blend}
+\small
+\begin{minipage}[c]{0.40\textwidth}
+\includegraphics[width=\textwidth]{figs_redi_nonlocal/fig_weak_sensitivity.pdf}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.56\textwidth}
+\footnotesize
+Review round 2, ROMS grids ($N=60$): eight levels with steps $10^{-3}$ to $10^{-6}$ of the interior step. Shifting that layer's density by $10^{-3}$ of the interior step changes matrix entries by 93--97\% of the largest entry. Nothing else breaks: $L$ stays continuous, the eigenvalue stays 4.00, $T=a+b\rho$ is still annihilated.
+
+Figure (gate G15(d)): sensitivity of $L$ times the blend's critical step. Without the blend it grows like 1/step, to 6730 (all columns) and 3130 (one column) at $10^{-5}$ of the interior step; with it, at most 1.35.
+\end{minipage}
+
+\vspace{3pt}\small
+The PI's reason for accepting the blend (amendment N1a) was physical: a neutral direction has no clear meaning or purpose in a mixed layer.
+\end{frame}
+
+\begin{frame}{The blend: a confidence on intervals and nodes, and an along-sigma pair}
+\small
+\begin{minipage}[c]{0.34\textwidth}
+\begin{tikzpicture}[x=0.9cm,y=0.62cm,font=\scriptsize]
+\draw[thick] (1.0,-0.3) -- (1.0,5.8);
+\foreach \k/\t in {0/1,1/1,2/1,3/{\tfrac12},4/0,5/0}{\fill (1.0,\k) circle (2pt); \node[anchor=west] at (1.15,\k) {$\theta{=}\t$};}
+\foreach \k/\p in {0/1,1/1,2/1,3/{\tfrac12},4/0}{\node[anchor=east,rej] at (0.85,\k+0.5) {$\phi{=}\p$};}
+\fill[sig!15] (-0.4,4.6) rectangle (0.3,5.8);
+\node[sig,font=\tiny] at (-0.05,5.2) {mixed};
+\end{tikzpicture}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.62\textwidth}
+\footnotesize
+Interval confidence $\phi$ and node confidence $\theta$ ($\dz_r$ the centre spacing, $g^*$ the critical density gradient):
+\[
+\phi_{k+\frac12}=\mathrm{clip}\Big(\tfrac{\rho_m[k]-\rho_m[k+1]}{\dz_r\,g^*},0,1\Big),
+\]
+\[
+\theta_k=\min(\phi_{k-\frac12},\phi_{k+\frac12}).
+\]
+Each neutral path's weight is multiplied by $\theta_a(c_1\theta_{b_1}+c_2\theta_{b_2})$. At each face and level an along-sigma pair is added: residual $T_{R,k}-T_{L,k}$, weight $(1-\theta_L\theta_R)\,\kappa\Hz/\dx$.
+\end{minipage}
+
+\vspace{3pt}\small
+$\rho_m$ is the profile made monotone, so any profile is accepted. Everything is still one sum of squares, so Part 4 holds for any density profile (a proof).
+\end{frame}
+
+\begin{frame}{The path factor is a product, not a mean, because of the bound}
+\small
+The path factor is at most $\phi$ of the landing bracket: $\theta_{b_1},\theta_{b_2}\le\phi_{\rm bracket}=\dfrac{\rho_{b_1}-\rho_{b_2}}{\dz_r\,g^*}$. Hence
+\[
+\text{(weight)}\times\frac{\partial c}{\partial\rho}\ \le\ \frac{\rho_{b_1}-\rho_{b_2}}{\dz_r\,g^*}\cdot\frac1{\rho_{b_1}-\rho_{b_2}}=\frac1{g^*\dz_r}
+\]
+however small the density step: the sensitivity is bounded by $C/(g^*\dz_r)$ (an algebraic proof). The constant $C$ is measured: at most 5.5 for the current end term (review round 5, 7200 probes).
+\begin{center}\footnotesize
+\begin{tabular}{@{}lll@{}}
+\toprule
+$\theta_a=1$, landing in a mixed layer & product & mean\\
+\midrule
+($\theta_{b_1}=\theta_{b_2}=0$) factor & $\theta_a(c_1\theta_{b_1}+c_2\theta_{b_2})=0$ & $\tfrac12(\theta_a+c_1\theta_{b_1}+c_2\theta_{b_2})=\tfrac12$\\
+\bottomrule
+\end{tabular}
+\end{center}
+With a mean a well-stratified cell landing in a neighbour's mixed layer keeps half its weight, and all of the 1/step sensitivity. The mean was the lead's first idea, by analogy with $\kappa$ and $\gamma$; gate G15's weak-layer-in-one-column case separates the two, and the mean is a caught mutation.
+\end{frame}
+
+\begin{frame}{Calibration: identical flat columns must give the level Laplacian}
+\small
+Identical flat columns: a path lands on its own level and the neutral part is $\theta^2$ times the level Laplacian. For $\theta=t$ everywhere the sigma pair must supply the rest:
+\[
+\boxed{s(t,t)=1-t^2}.
+\]
+Three rules satisfy it and differ only in $s(1,0)$. Operator at $\theta=\tfrac12$ is $t^2+s(t,t)=\tfrac14+s$, in units of the level Laplacian:
+\begin{center}\footnotesize
+\begin{tabular}{@{}lcc@{}}
+\toprule
+rule $s(a,b)$ & $s(1,0)$ & operator at $\theta=\tfrac12$\\
+\midrule
+$1-ab$ (built) & 1 & 1.00\\
+$1-\tfrac12(a^2+b^2)$ (half-budget) & $\tfrac12$ & 1.00\\
+$1-\max(a,b)^2$ (max) & 0 & 1.00\\
+$(1-a)(1-b)$ (record's alternative) & 0 & 0.50\\
+$1-\min(a,b)$ & 1 & 0.75\\
+\bottomrule
+\end{tabular}
+\end{center}
+If $s$ is symmetric and linear in each argument, $s=p+q(a+b)+m\,ab$ and $s(t,t)=1-t^2$ for all $t$ forces $p=1$, $q=0$, $m=-1$: the built rule (codex's derivation, checked). Linearity is a modelling choice.
+\end{frame}
+
+\begin{frame}{The three calibrated rules at a stratified/mixed face}
+\small
+\begin{center}
+\includegraphics[width=0.84\textwidth]{figs_redi_nonlocal/fig_blend_rules.pdf}
+\end{center}
+Built, half-budget and max rules on a mixed layer over tilted stratification. In the 18 stratified cells beside a mixed one the first-pass tendency is 151\%, 81\%, 0\% of the along-sigma value; eigenvalue 4.42, 3.99, 3.99; cells with a weak face 4, 4, 21 of 960; second-pass leaks in 34, 34, 19 of 497 cells.
+\end{frame}
+
+\begin{frame}{Any sigma exchange between unequal densities breaks the $\rho$ null vector}
+\small
+If $Q\rho=0$ then $0=\rho^{\mathsf T}Q\rho=-\sum_pw_pe_p^2$, so every term vanishes. A sigma pair with $w_\sigma>0$ and $\rho_R\ne\rho_L$ has $e=\rho_R-\rho_L\ne0$: the energy $w_\sigma(\rho_R-\rho_L)^2$ cannot be cancelled by other squares. So where $\theta<1$ the operator no longer annihilates $a+b\rho$. In a mixed layer that is the intent.
+
+\emph{The second pass spreads the leak.} Split $L=N+S$ (neutral part $N$, sigma part $S$, $N\rho=0$):
+\[
+-L^2\rho=-(N+S)(N+S)\rho=-(N+S)(S\rho)=-N(S\rho)-S(S\rho).
+\]
+The neutral part redistributes what the sigma part created, so a rule with no first-pass leak still leaks in the production biharmonic: 19 cells in the max rule's case, against 34 for the built rule (reproduced by the lead).
+\prep{review \S7, \S9.1 (decision 1), \S9.2 (decision 2, rule N1), the calibration and four-case tables.}
+\end{frame}
+
+% ================= PART 11
+\begin{frame}{Centred advection cannot see the $2\dx$ wave}
+\small
+\begin{minipage}[c]{0.52\textwidth}
+\begin{tikzpicture}
+\begin{axis}[width=5.8cm,height=4.4cm,xlabel={$\xi=k\dx$},ylabel={effective $k_{\rm eff}\dx$},xmin=0,xmax=3.1416,ymin=0,ymax=3.3,xtick={0,1.5708,3.1416},xticklabels={0,$\pi/2$,$\pi$},grid=major,grid style={gray!25},legend style={at={(0.03,0.97)},anchor=north west}]
+\addplot[dashed,sig,domain=0:3.1416]{x};
+\addplot[very thick,rej,domain=0:3.1416,samples=60]{sin(deg(x))};
+\addplot[very thick,cur,domain=0:3.1416,samples=60]{(8*sin(deg(x))-sin(deg(2*x)))/6};
+\legend{exact,C2,C4}
+\end{axis}
+\end{tikzpicture}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.44\textwidth}
+\footnotesize
+The \emph{symbol} of an operator is what it does to a plane wave $T_i=e^{i\xi\,i}$, $\xi=k\dx$. Centred second order: $(T_{i+1}-T_{i-1})/(2\dx)\to i\sin\xi/\dx$. C4: $i(8\sin\xi-\sin2\xi)/(6\dx)$. Both vanish at $\xi=\pi$: for $T_i=(-1)^i$, $T_{i+1}-T_{i-1}=0$. Zero phase speed.
+\end{minipage}
+\vspace{3pt}
+
+\small
+The $2\dx$ mode therefore does not propagate under centred advection; only dissipation removes it. In UP3 that is the dissipative part of Part 1: on $(-1)^i$, $\delta^4T=16\,T$, a damping rate $\tfrac{16}{12}|u|/\dx=\tfrac43|u|/\dx$.
+\end{frame}
+
+\begin{frame}{The projected biharmonic has symbol $-\kappa^2(k^{\mathsf T}Pk)^2$, zero for $k\parallel n$}
+\small
+\begin{minipage}[c]{0.50\textwidth}
+\begin{tikzpicture}
+\begin{axis}[width=5.8cm,height=4.2cm,xlabel={angle $\psi$ between $k$ and $n$ (degrees)},ylabel={$(k^{\mathsf T}Pk)^2/|k|^4$},xmin=0,xmax=90,ymin=0,ymax=1.05,xtick={0,30,60,90},grid=major,grid style={gray!25}]
+\addplot[very thick,cur,domain=0:90,samples=60]{sin(x)^4};
+\end{axis}
+\end{tikzpicture}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.46\textwidth}
+\footnotesize
+For constant $\kappa$ and $P$, $L=\kappa\nabla\!\cdot P\nabla$ acts on $e^{ik\cdot x}$ as $-\kappa\,k^{\mathsf T}Pk$. Applying it twice, $-L^2\to-\kappa^2(k^{\mathsf T}Pk)^2$.
+Since $k^{\mathsf T}Pk=|k|^2-(k\cdot n)^2=|k|^2\sin^2\psi$, it vanishes for $k\parallel n$: waves whose phase lines follow the neutral surface are not damped (a standard computation; checked).
+\end{minipage}
+\vspace{3pt}
+
+\small
+This is the whole point of a neutral operator: variation across the surface is not its business. It is also its blind spot: whatever is constant on neutral surfaces escapes it.
+\end{frame}
+
+\begin{frame}{On a grid, a $2\dx$ pattern along sigma can be constant on isopycnals}
+\small
+Uniform grid, planar isopycnals, grid slope ratio $r\ge1$. The field $T_{i,k}=\cos(\pi i-\pi k/r)$:
+\begin{itemize}\setlength\itemsep{1pt}
+\item $=\cos\!\big(\pi(ri-k)/r\big)$ is a function of $ri-k\propto\rho$: constant on isopycnals;
+\item along a sigma level ($i\to i+1$, $k$ fixed) the argument changes by $\pi$: the sign flips, a $2\dx$ pattern.
+\end{itemize}
+At integer $r$ every path lands on a node, where $T$ equals the launch value: $e_p=0$ exactly; otherwise $e_p$ is a small interpolation error. For $r<1$ its vertical wavelength, $2r$ levels, is below two levels, so the grid cannot carry it.
+\begin{center}
+\includegraphics[width=0.66\textwidth]{figs_redi_nonlocal/fig_null_mode.pdf}
+\end{center}
+\footnotesize
+(b) Biharmonic damping relative to along-sigma: nonlocal roundoff at integer $r$, $3.9\times10^{-3}$ at 1.5, $8.3\times10^{-5}$ at 2.5, $8.9\times10^{-10}$ at 10.5; limiter-clipped triads 0.19 at 1.5 and 1.00 for all $r\ge2$.
+\end{frame}
+
+\begin{frame}{The premise no gate tests: is exact neutrality enough noise control?}
+\small
+\textbf{Active-tracer corollary.} With a linear equation of state and one active tracer, $T=a+b\rho$, so $LT=0$ wherever $\theta=1$: no dissipation at all on the active tracer in stratified water. With two active tracers the operator damps only the density-compensated part. The legacy limiter acts almost everywhere on a sigma grid ($r>2$); the new operator's never does.
+
+\textbf{Untested.} Every gate tests $L$ alone or the biharmonic resolvent. None tests the operator with advection and time stepping, and whether momentum controls grid-scale noise in density is beyond the prototype.
+
+\textbf{Step A (proposed, not run).} In the 2D prototype, centred fourth-order advection plus the biharmonic: (1) frozen planar configurations, amplification by mode; (2) a translating mixed-layer front, three sigma rules; (3) a perturbation on the zero-row cells of an outcrop and a warm filament. Step C is a twin run in the model.
+\prep{review \S9.4, \S9.5, and the limit ``undamped modes constant on isopycnals'' in \S8.}
+\end{frame}
+% ================= PART 12
+\begin{frame}{In 3D the projected form is three squares}
+\small
+\begin{minipage}[c]{0.34\textwidth}
+\begin{tikzpicture}[x=1cm,y=1cm,font=\scriptsize]
+\fill[cur!15] (0,0) -- (3,0.4) -- (3.8,1.7) -- (0.8,1.3) -- cycle;
+\draw[cur] (0,0) -- (3,0.4) -- (3.8,1.7) -- (0.8,1.3) -- cycle;
+\draw[-Stealth,very thick,unl] (0.6,0.5) -- (2.2,0.7) node[right] {$D_xT$};
+\draw[-Stealth,very thick,rej] (0.6,0.5) -- (1.2,1.1) node[above] {$D_yT$};
+\draw[-Stealth,very thick] (1.9,0.8) -- (1.9,2.3) node[above] {$n$};
+\end{tikzpicture}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.62\textwidth}
+\footnotesize
+Slopes $S_x,S_y$, $\alpha=1/(1+S_x^2+S_y^2)$, $n=\alpha^{1/2}(-S_x,-S_y,1)$, $g=\nabla T$. Then
+$g\!\cdot\!Pg=|g|^2-(n\!\cdot\!g)^2=|g|^2-\alpha\,(g_z-S_xg_x-S_yg_y)^2$. Multiply by $1/\alpha=1+S_x^2+S_y^2$:
+\end{minipage}
+\[
+(1+S_x^2+S_y^2)|g|^2-(g_z-S_xg_x-S_yg_y)^2=(g_x+S_xg_z)^2+(g_y+S_yg_z)^2+(S_yg_x-S_xg_y)^2 .
+\]
+\footnotesize Both sides expand to $g_x^2+g_y^2+2S_xg_xg_z+2S_yg_yg_z+S_x^2(g_y^2+g_z^2)+S_y^2(g_x^2+g_z^2)-2S_xS_yg_xg_y$ (check term by term). With $D_xT=T_x+S_xT_z$, $D_yT=T_y+S_yT_z$ the first two squares are $(D_xT)^2,(D_yT)^2$; the third is the new one.
+\end{frame}
+
+\begin{frame}{In $D_xT,D_yT$ it is the inverse surface metric; $L_x+L_y$ drops its cross term}
+\small
+Since $S_yT_x-S_xT_y=S_yD_xT-S_xD_yT$, the form is
+\[
+\alpha\big[(1+S_y^2)(D_xT)^2+(1+S_x^2)(D_yT)^2-2S_xS_y\,D_xT\,D_yT\big],
+\]
+the quadratic form of $G^{-1}$, where $G=\begin{pmatrix}1+S_x^2&S_xS_y\\S_xS_y&1+S_y^2\end{pmatrix}$ is the surface metric and $\det G=1+S_x^2+S_y^2=1/\alpha$, so $G^{-1}=\alpha\begin{pmatrix}1+S_y^2&-S_xS_y\\-S_xS_y&1+S_x^2\end{pmatrix}$. With $s=(S_x,S_y)$, $G=I+ss^{\mathsf T}$ has eigenvalues $1$ and $1/\alpha$, so $G^{-1}$ has $1$ and $\alpha$.
+\begin{minipage}[c]{0.50\textwidth}
+\footnotesize
+Two independent 2D operators give $\tfrac{(D_xT)^2}{1+S_x^2}+\tfrac{(D_yT)^2}{1+S_y^2}$. The difference is the cross term $-2\alpha S_xS_yD_xTD_yT$ (second order in slope) plus diagonal corrections $S_x^2S_y^2\alpha/(1+S_x^2)$ (fourth order). Relative size $\sim S_xS_y$: $10^{-4}$ at $S=0.01$, 1\% at $S=0.1$; zero if isopycnals tilt along one grid direction.
+\end{minipage}\hfill
+\begin{minipage}[c]{0.46\textwidth}
+\begin{tikzpicture}
+\begin{axis}[width=5.0cm,height=3.0cm,xlabel={tilt direction $\psi$ (degrees)},ylabel={$S_xS_y/|s|^2$},xmin=0,xmax=90,ymin=0,ymax=0.55,xtick={0,45,90},grid=major,grid style={gray!25}]
+\addplot[very thick,cur,domain=0:90,samples=60]{0.5*sin(2*x)};
+\end{axis}
+\end{tikzpicture}
+\end{minipage}
+\end{frame}
+
+\begin{frame}{The first discrete cross term failed at density ties}
+\small
+\begin{minipage}[c]{0.46\textwidth}
+\begin{tikzpicture}[x=1cm,y=1cm,font=\scriptsize]
+\draw[sig] (0,0) grid[step=2] (4,4);
+\fill[cur] (1.55,1) circle (2.5pt) node[below left] {$a$};
+\fill[cur] (2.45,1) circle (2.5pt) node[below right] {$a'$};
+\draw[rej,thick,<->] (1.65,0.75) to[bend right=50] (2.35,0.75);
+\node[rej,anchor=north,align=center] at (2.0,0.3) {swap $x$-weights};
+\draw[unl,very thick,-Stealth] (1.55,1.1) -- (1.55,2.9) node[left,pos=0.6] {$e_y$};
+\draw[unl,very thick,-Stealth] (2.45,1.1) -- (2.45,2.9) node[right,pos=0.6] {$e_y'$};
+\end{tikzpicture}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.50\textwidth}
+\footnotesize
+Plan view, squares are columns. Two nodes $a,a'$ of equal density in neighbouring columns exchange their $x$-quadrature weights when their densities cross. In 2D their $x$-residuals are opposite and the energy is continuous. In 3D their $y$-paths lead to different columns ($e_y\neq e_y'$), so swapping $x$-weights changes the cross term.
+\end{minipage}
+
+\vspace{3pt}\small
+codex's literal implementation (geometric-mean cross weight, periodic $4\times4\times6$ grid) jumps by $2.6\times10^{-3}$ in the largest matrix entry for density perturbations from $10^{-4}$ to $10^{-10}$; the jump scales like $0.026\,S^2$ (reproduced). It also differs from $L_x+L_y$ by 45\% of the largest entry where a partner is missing in one direction. This is a finite jump in that implementation, not a proof that no pairing works. \emph{No recommendation is made here; see review \S9.3.}
+\end{frame}
+
+\begin{frame}{Squaring the sum of two directions adds a mixed term}
+\small
+\begin{minipage}[c]{0.52\textwidth}
+\begin{tikzpicture}
+\begin{axis}[width=5.8cm,height=3.9cm,xlabel={wave direction (degrees from $x$)},ylabel={ratio of damping},xmin=0,xmax=90,ymin=0.9,ymax=2.1,xtick={0,45,90},grid=major,grid style={gray!25}]
+\addplot[very thick,cur,domain=0:90,samples=80]{1/(cos(x)^4+sin(x)^4)};
+\end{axis}
+\end{tikzpicture}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.44\textwidth}
+\footnotesize
+$(\kappa_x\partial_{xx}+\kappa_y\partial_{yy})^2=\kappa_x^2\partial_x^4+2\kappa_x\kappa_y\partial_{xxyy}+\kappa_y^2\partial_y^4$. The sum of two directional upstream dissipations has no mixed term. At equal $\kappa$ the symbols are $(k_x^2+k_y^2)^2$ against $k_x^4+k_y^4$: ratio 1 on the axes, 2 at 45$^\circ$.
+\end{minipage}
+\vspace{3pt}
+
+\small
+The legacy kernel already squares the sum: \file{src/step3d\_t\_ISO.F:471} forms one \texttt{LapT} from the divergence of both the $x$- and $y$-fluxes, and the second pass (lines 544--603) differentiates it in $x$ and $y$. So the mixed term is inherited, not introduced, and nobody has stated it as a target; a flat-grid Fourier gate would distinguish the two.
+\prep{review \S9.3 (decision 3 and step B), \S9.4 (``a hidden 3D choice'').}
+\end{frame}
+
+% ================= PART 13
+\begin{frame}{A gate fixes its threshold first; a mutation test asks whether the gates can see a bug}
+\small
+\begin{center}
+\begin{tikzpicture}[font=\scriptsize,node distance=0.5cm,>=Stealth]
+\node[draw,rounded corners,fill=cur!10] (p) {predict threshold};
+\node[draw,rounded corners,right=of p] (r) {first run};
+\node[draw,rounded corners,right=of r,fill=rej!10] (f) {fails: a finding};
+\node[draw,rounded corners,right=of f,fill=unl!10] (c) {change the operator};
+\draw[->] (p) -- (r); \draw[->] (r) -- (f); \draw[->] (f) -- (c);
+\node[draw,rounded corners,below=0.5cm of p,fill=sig!10] (b) {broken variant};
+\node[draw,rounded corners,right=of b] (g) {gate suite};
+\node[draw,rounded corners,right=of g,fill=unl!10] (k) {caught};
+\node[draw,rounded corners,right=of k,fill=rej!10] (s) {survives};
+\draw[->] (b) -- (g); \draw[->] (g) -- (k); \draw[->] (k) -- (s) node[midway,above] {or};
+\end{tikzpicture}
+\end{center}
+\begin{itemize}\setlength\itemsep{1pt}
+\item \textbf{Gate}: a test whose threshold is predicted from analysis before its first run; a failing gate is a finding; no threshold is edited. G1--G8 predate the first run, G9--G13 each followed a hole, G14 alone has thresholds written after its numbers, G15 predates the blend. Example: G7's ROMS check predicted 4.2 and gave 4.70; the threshold stayed, the operator gained $\gamma$.
+\item \textbf{Mutation test}: break the code on purpose and see that a gate fails. 30 variants, 29 caught; the survivor is an exact equivalent (the order of two nodes at one density: their residuals are equal and opposite, so the functional is unchanged).
+\end{itemize}
+\end{frame}
+
+\begin{frame}{Reviews by another model family, and what the evidence labels mean}
+\small
+Five adversarial review rounds by codex (another model family) at maximum effort, each from a self-contained brief. Every finding was reproduced before anything changed; none was rejected. A reviewer's output is a list of hypotheses, not a list of defects. The reviewers also found five gate holes, each closed in turn.
+\begin{minipage}[t]{0.45\textwidth}
+\scriptsize
+\begin{tabular}{@{}L{0.33\linewidth}L{0.60\linewidth}@{}}
+\toprule
+review label & meaning\\
+\midrule
+\textsf{[proof]} & complete algebra\\
+\textsf{[gate Gn]} & a numerical test in \file{test\_gates.py} that passes\\
+\textsf{[review round n]} & a reviewer's search, adjudicated by reproducing it\\
+\textsf{[argument]} & reasoning the record finds sound, not tested\\
+\textsf{[untested]} & not tested\\
+\bottomrule
+\end{tabular}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.49\textwidth}
+\scriptsize
+\begin{tabular}{@{}L{0.33\linewidth}L{0.60\linewidth}@{}}
+\toprule
+status word & meaning\\
+\midrule
+reproduced & rerun by the lead with the prototype\\
+checked & algebra verified by hand\\
+argument & reasoning the lead finds sound, not tested\\
+not checked & not verified\\
+not reproduced & could not be traced to a case the lead could rebuild\\
+not built & design not implemented\\
+\bottomrule
+\end{tabular}
+\end{minipage}
+
+\vspace{4pt}
+The status words belong to the outside-model round (\rev9); only reproduced or checked claims are used as results there.
+\end{frame}
+
+\begin{frame}{The five review rounds in one line each}
+\scriptsize
+\setlength\tabcolsep{3pt}
+\begin{tabular}{@{}p{0.07\textwidth}p{0.85\textwidth}@{}}
+\toprule
+round & what it found\\
+\midrule
+1 & first prototype: composite $-L(LT)$ pointwise inconsistent; a thin cell gives eigenvalue $1+1/\delta$; jumps at end-node range entry and at density crossings with launch-level $\kappa$; all ten gates pass with $\kappa$ ignored\\
+2 & the three changes: first order at node crossings; G13 passed by a weight that jumps at a coefficient threshold; weak layers ill-conditioned\\
+3 & the blend: the end-term cap $D_c$ is nonlocal (jump 1.8--6.8); $\theta^2$ passed G15; blend eigenvalue 4.67--4.87; leak at stratified/mixed faces\\
+4 & the round-3 fix broke the stiffness bound: eigenvalue 38.4 (32.9 blended)\\
+5 & the end term alone: no first-rank defect; searches reach 4.99 and 8.07; a doubled cap passed four gates; the cost of the receiving cap\\
+\bottomrule
+\end{tabular}
+\vspace{4pt}
+
+\footnotesize
+Lessons the review draws: a number that passes but is not the one predicted is a finding; before removing a term find out everything it does; damping a path does not control every density dependency of its weight, so locality needs its own check; ask ``what are the units?'' and ``how big can this term be?''.
+\prep{review \S6.8, \S6.9, \S10, \S11, Appendix A.}
+\end{frame}
+
+% ================= PART 14
+\begin{frame}{The review asks four decisions; the lead's recommendations are labelled as such}
+\scriptsize
+\setlength\tabcolsep{3pt}
+\begin{tabular}{@{}p{0.04\textwidth}p{0.30\textwidth}p{0.42\textwidth}p{0.17\textwidth}@{}}
+\toprule
+ & question & lead's recommendation (not a decision) & read first\\
+\midrule
+1 & along-sigma weight $s(1,0)$ at a stratified/mixed face & adopt the half-budget rule now; 85\% that it beats the built rule, 55\% that it beats the max rule in a transport test; keep max as comparison & Parts 10, 4; \S7, \S9.1\\
+2 & stratified cells with no neutral partner & keep zero flux and test it in step A; any fallback is for the surface only (no confidence figure given) & Parts 6, 10, 11; \S9.2\\
+3 & route to 3D & $L_x+L_y$ without a third square (75\%), against a 3D Python prototype of the full form first; it changes what ``exact Redi'' means here, so it is the PI's call & Part 12; \S9.3\\
+4 & order of work & run step A, a 2D test of advection plus this operator, before any 3D or Fortran work (no confidence figure given) & Part 11; \S9.4--9.5\\
+\bottomrule
+\end{tabular}
+\vspace{5pt}
+
+\footnotesize
+Suggested path: Parts 2--6 then review \S1--\S3; Parts 7--9 then \S4--\S6; Parts 10--11 then \S7, \S9.1--9.2, \S9.4; Part 12 then \S9.3; Part 13 then \S10--\S11. The full map is on the third frame.
+\end{frame}
+\end{document}

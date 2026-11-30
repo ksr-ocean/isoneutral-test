@@ -1,0 +1,965 @@
+\documentclass[10pt]{beamer}
+\usetheme{Madrid}
+\usecolortheme{seahorse}
+\usepackage{amsmath,amssymb,booktabs,listings,tikz}
+\usetikzlibrary{patterns}
+\setbeamertemplate{navigation symbols}{}
+\lstset{basicstyle=\tiny\ttfamily, columns=fullflexible, keepspaces=true,
+        showstringspaces=false, xleftmargin=1ex}
+\newcommand{\ka}{\kappa}
+\newcommand{\al}{\alpha}
+\definecolor{selc}{RGB}{0,90,160}
+\definecolor{unsc}{RGB}{150,150,150}
+\definecolor{badc}{RGB}{175,20,20}
+\definecolor{goodc}{RGB}{0,120,60}
+
+\title[Reassessing exact Redi]{Reassessing the Exact-Redi Kernel}
+\subtitle{Units, symmetry, the slope limiter, and why exact Redi everywhere\\ needs a nonlocal stencil}
+\author[\texttt{Isoneutral\_Redi.md}]{Companion to \texttt{Isoneutral\_Redi.md}, \texttt{triads\_switching.pdf},\\ \texttt{isoneutral\_code\_changes.pdf}; code excerpts verbatim from this repo}
+\date[Sept.\ 2026]{September 2026}
+
+\begin{document}
+\frame{\titlepage}
+
+% ================================================================ 2
+\begin{frame}{What this deck is}
+A reassessment of the July Phase-2 exact-Redi kernel
+(\texttt{src/step3d\_t\_ISO\_FULLREDI.F}, CPP \texttt{REDI\_EXACT}), triggered by a
+second read after the adversarial review had already passed it 7/7.
+\vspace{0.5ex}
+\begin{block}{Headline verdict}
+\begin{enumerate}
+\item The tensor coefficients are dimensionally wrong and, combined with the
+      slope limiter, numerically inert ($\sim 10^{-5}$).
+\item The ``symmetric, PSD by construction'' guarantee is false even in
+      principle (volume weights; top/bottom boundary triads).
+\item Even once fixed, the limiter caps the applied slope so low that the
+      exact tensor barely matters --- the real problem is the limiter, and
+      keeping exact Redi everywhere requires a nonlocal neutral stencil.
+\end{enumerate}
+\end{block}
+\vspace{0.5ex}
+What survived: the triad pairing map, the switching selection, the
+$k1$/$k2$ recursion, and the STABILIZE add-and-subtract (Part V).
+\end{frame}
+
+% ================================================================ 3
+\begin{frame}{Roadmap}
+\begin{enumerate}
+\item[I.] What the variables really are (units)
+\item[II.] Symmetry: the inner product
+\item[III.] Bugs introduced by the widened stencil / corner term
+\item[IV.] Geometry: sigma-relative vs.\ geopotential slope
+\item[V.] What survived, what the document overclaimed, and the process lesson
+\item[VI.] Why the limiter exists
+\item[VII.] Exact Redi everywhere $\Rightarrow$ a nonlocal neutral stencil
+\end{enumerate}
+\end{frame}
+
+% ================================================================ 4
+\begin{frame}{How the review was done}
+\begin{itemize}
+\item The lead read the kernel (\texttt{step3d\_t\_ISO\_FULLREDI.F}) and its
+      supporting routines (\texttt{prsgrd.F}, \texttt{step3d\_uv2.F}) line by
+      line.
+\item In parallel, an independent max-effort review by a different model
+      family (``codex'') worked from a self-contained brief, with no access
+      to the lead's notes.
+\item Findings were adjudicated against the code, not against each other's
+      write-ups. Key claims were re-computed in exact-arithmetic / numpy
+      prototypes (marked \textbf{[REPRODUCED]} below).
+\item Findings are labelled by who found them: \textbf{lead}, \textbf{codex},
+      or \textbf{both (independently)}. One item is marked
+      \textbf{(codex; not independently re-verified)}.
+\end{itemize}
+\vspace{1ex}
+\begin{block}{Scope}
+Nothing has ever been \emph{run} with \texttt{REDI\_EXACT}: the kernel
+compiles, and has passed a code-level adversarial review, but has no runtime
+history. Everything below is a static-code and continuum-mechanics finding.
+\end{block}
+\end{frame}
+
+% ================================================================ 5
+\begin{frame}[fragile]{Part I --- The data flow}
+Three fields the kernel reads at entry: \texttt{dRdx} (U-points), \texttt{dRde}
+(V-points) from \texttt{prsgrd.F}; \texttt{idRz} (W-points) from
+\texttt{step3d\_uv2.F}.
+\begin{lstlisting}[basicstyle=\scriptsize\ttfamily,columns=fullflexible,keepspaces=true,showstringspaces=false,xleftmargin=1ex]
+! prsgrd.F:312-328 (dRdx, U-points; j interior only -- see Part III)
+dRdx(i,j,k)=0.5*(pm(i,j)+pm(i-1,j))*(
+&    r0g*0.25*(f(i,j)+f(i-1,j))**2*(z_r(i,j,k)-z_r(i-1,j,k))
+&    -0.5*rx(i,j)-0.25*(rx(i-1,j)+rx(i+1,j)) )
+\end{lstlisting}
+\begin{lstlisting}[basicstyle=\scriptsize\ttfamily,columns=fullflexible,keepspaces=true,showstringspaces=false,xleftmargin=1ex]
+! step3d_uv2.F:691-735 (idRz, W-points)
+dRz=rho(i,j,k)-rho(i,j,k+1)                       ! :691
+dRz=max(dRz,0.) +r0g*f(i,j)**2*(z_r(i,j,k+1)-z_r(i,j,k))  ! :693-4
+dRx_max=max( dm_u(i,j)*max(abs(dRdx(i,j,k)),...) )        ! :708-15
+cff=ALPHA_MAX*cfs*(2.-cfs) * cfb*(2.-cfb)         ! :730
+idRz(i,j,k)=cff/max(cff*dRz, dRx_max, epsil)      ! :735
+\end{lstlisting}
+\texttt{ALPHA\_MAX} is \texttt{\#\ define\ \ ALPHA\_MAX 2.} at
+\texttt{step3d\_uv2.F:46}.
+\end{frame}
+
+% ================================================================ 6
+\begin{frame}{\texttt{idRz} is an inverse density difference, not an inverse gradient}
+\centering
+\begin{tikzpicture}[x=3.1cm,y=2.1cm,every node/.style={font=\footnotesize}]
+  \draw[very thin,gray] (-0.05,-0.05) -- (1.05,-0.05) -- (1.05,1.05)
+                                       -- (-0.05,1.05) -- cycle;
+  \draw[very thin,gray] (0,-0.05) -- (0,1.05);
+  \draw[very thin,gray] (1,-0.05) -- (1,1.05);
+  \foreach \x in {0,1} \foreach \y in {0,1} \fill (\x,\y) circle (3pt);
+  \node[below] at (0,-0.08) {col.\ $i{-}1$};
+  \node[below] at (1,-0.08) {col.\ $i$};
+  \node[left] at (-0.08,0) {level $k$};
+  \node[left] at (-0.08,1) {level $k{+}1$};
+  \node[selc,fill=white,draw=selc,inner sep=1.5pt] (uface) at (0.5,0) {$\times$};
+  \node[badc,fill=white,draw=badc,inner sep=1.5pt] (wpt) at (1,0.5) {$\square$};
+  \draw[unsc,<->] (1.22,0) -- (1.22,1);
+  \node[unsc,right] at (1.24,0.5) {$\Delta z_w$};
+  \draw[selc,thin] (uface) -- (0.5,-0.55);
+  \node[selc,align=center] at (0.5,-0.75) {$\texttt{dRdx}=\partial\rho/\partial x$\\ $[\mathrm{kg\,m^{-4}}]$};
+  \draw[badc,thin] (wpt) -- (1.75,0.5);
+  \node[badc,align=left,anchor=west] at (1.78,0.5)
+       {$\texttt{idRz}=1/\Delta\rho$ across one level\\ $[\mathrm{m^3\,kg^{-1}}]$\\
+        (a difference, not a derivative)};
+\end{tikzpicture}
+\vspace{1.5ex}
+
+FSC metric $=\texttt{idRz}\cdot\Delta z_w = 1/\rho_z$
+\end{frame}
+
+% ================================================================ 7
+\begin{frame}{Part I --- dimension table}
+\centering
+\footnotesize
+\begin{tabular}{lllc}
+\toprule
+quantity & code & units & \\
+\midrule
+\texttt{dRdx} & \texttt{dRdx} & kg m$^{-4}$ & $\partial\rho/\partial x$ along $s$\\
+\texttt{idRz} & \texttt{idRz} & m$^3$ kg$^{-1}$ & $1/\Delta\rho$ over one level\\
+$\partial T/\partial\rho$ & \texttt{idRz*(t(k+1)-t(k))} & [T] m$^3$ kg$^{-1}$ & $\Delta T/\Delta\rho$\\
+\texttt{dRdx}$\cdot\partial T/\partial\rho$ & & [T] m$^{-1}$ & {\color{goodc}matches \texttt{dTdx}: consistent \checkmark}\\
+\texttt{dRdx}$\cdot$\texttt{idRz} & & m$^{-1}$ & {\color{badc}NOT a slope $\times$ (it is $S/\Delta z_w$)}\\
+\texttt{dRdx}$\cdot$\texttt{idRz}$\cdot\Delta z_w$ & & --- & {\color{goodc}the dimensionless slope \checkmark}\\
+\bottomrule
+\end{tabular}
+\vspace{1.5ex}
+\begin{itemize}
+\item The legacy rotation terms are fine: \texttt{dTdz} already carries the
+      $1/\Delta\rho$. Only the \emph{new} $\al$ coefficients need an explicit
+      slope, and they got the wrong one.
+\item D1 states $\sigma_t=\texttt{dRdx}\cdot\texttt{idRz}$ is nondimensional
+      --- false. The reference implementation in the other repo has the same
+      error.
+\end{itemize}
+\end{frame}
+
+% ================================================================ 8
+\begin{frame}[fragile]{Part I --- the correct slope is already in the same file}
+\texttt{STABILIZE} uses the dimensionally correct combination
+(\texttt{step3d\_t\_ISO\_FULLREDI.F:829}):
+\begin{lstlisting}[basicstyle=\scriptsize\ttfamily,columns=fullflexible,keepspaces=true,showstringspaces=false,xleftmargin=1ex]
+s2_XLL=(aXLL*FSC(i,j,k2)*dRdx(i,j,  k  ))**2   ! (alpha*S)^2, FSC carries dz_w
+\end{lstlisting}
+--- $S=\texttt{dRdx}\cdot\texttt{FSC}$ is dimensionless. But the kernel's
+$\al$'s do not use it:
+\begin{lstlisting}[basicstyle=\scriptsize\ttfamily,columns=fullflexible,keepspaces=true,showstringspaces=false,xleftmargin=1ex]
+atLL=1./(1.+(dRdx(i,j,k)*idRz(i-1,j,kLo))**2+...)  ! :387
+sigC=0.5*(dRdx(i,j-1,k)+dRdx(i,j,k))*rzC           ! :363
+\end{lstlisting}
+\begin{block}{Worked example (codex)}
+Flat coordinates, $\Delta z_w=10$~m, true slope $1$ $\Rightarrow$ code uses
+$\al=1/(1+0.1^2)=0.990$ where exact Redi needs $\al=1/(1+1^2)=0.5$. The
+correction also changes with vertical resolution for the same physical
+slope.
+\end{block}
+\end{frame}
+
+% ================================================================ 9
+\begin{frame}{Part I --- why it is not just a units nit: the limiter [lead]}
+\texttt{idRz} is bounded: $\texttt{idRz}\le\texttt{cff}/\texttt{dRz}$ and
+$\texttt{dRx\_max}\ge\texttt{dm\_u}\cdot|\texttt{dRdx}|$ (the limiter for a
+W-point scans both U-faces of its column at both adjacent levels), so
+\[
+|\texttt{dRdx}\cdot\texttt{idRz}|\ \le\ \frac{\texttt{cff}}{\Delta x}
+=\frac{\texttt{ALPHA\_MAX}\cdot\texttt{cfs}(2{-}\texttt{cfs})\cdot
+\texttt{cfb}(2{-}\texttt{cfb})}{\Delta x}\ \le\ \frac{2}{\Delta x}.
+\]
+BJET ($\Delta x=700$~m): $|\sigma|\le 2.86\times10^{-3}$ m$^{-1}$, so
+$1-\al\le 2\sigma^2\approx 1.6\times10^{-5}$ (two slope components at the
+bound). The corner term is suppressed by the same factor.
+\vspace{1ex}
+\begin{block}{Conclusion}
+As coded, the Phase-2 kernel is numerically the legacy operator plus the D3
+weight change. The planned small-slope regression test would have passed
+trivially and certified nothing.
+\end{block}
+\end{frame}
+
+% ================================================================ 10
+\begin{frame}{Part I --- even with $\Delta z_w$ restored [lead]}
+Suppose the units bug is fixed and $\al$ is built from the true dimensionless
+slope $S=\texttt{dRdx}\cdot\texttt{idRz}\cdot\Delta z_w$. The limiter still
+caps it:
+\[
+S\ \le\ \texttt{ALPHA\_MAX}\cdot\frac{\Delta z}{\Delta x}=\frac{2\Delta z}{\Delta x}.
+\]
+BJET: $H=2000$~m, $N=64\Rightarrow$ mean $\Delta z=31.25$~m $\Rightarrow
+S\le 0.089\Rightarrow 1-\al\le 1.6\%$. Near the surface and bottom the
+\texttt{cfs}/\texttt{cfb} taper lowers it further.
+\vspace{1ex}
+The Section-1 table of \texttt{Isoneutral\_Redi.md} ($S=1,2,5$) describes a
+regime the operator never visits.
+\end{frame}
+
+% ================================================================ 11
+\begin{frame}{Part II --- the right inner product (codex; checked by lead)}
+$A=(\texttt{pm}\cdot\texttt{pn})^{-1}$, $V=A\cdot\texttt{Hz}$ (cell volume).
+Integrated flux divergence $QT=\delta_xFX+\delta_yFE+A\,\delta_zFSC$.
+\vspace{0.5ex}
+\begin{itemize}
+\item Pass 1 computes $\texttt{LapT}=V^{-1}QT$ (\texttt{:583}).
+\item Pass 2 plus the implicit solve give tendency
+      $BT=-V^{-1}QV^{-1}QT$.
+\item If $Q=Q^{\mathsf T}$ then
+      $T^{\mathsf T}VBT=-(QT)^{\mathsf T}V^{-1}(QT)\le0$.
+\end{itemize}
+\vspace{1ex}
+So everything hinges on $Q=Q^{\mathsf T}$, i.e.\ each triad's horizontal and
+vertical fluxes using the SAME weight.
+\end{frame}
+
+% ================================================================ 12
+\begin{frame}{Part II --- one triad, summation by parts}
+\small
+Define $X=p_f(T_R-T_L)$, $p_f=\tfrac12(pm_R+pm_L)$; $Z=I_w(T_U-T_D)$;
+$r=\texttt{dRdx}_f$; $e=X-rZ$. Code contributions:
+\[
+\texttt{FX}=m_f\,\ka_f\,w\,\al\,e,\qquad
+\texttt{FSC}=-h_w\,I_w\,\ka_f\,w\,\al\,r\,e.
+\]
+Contribution to $T^{\mathsf T}QT$:
+\[
+-\ka_f\,w\,\al\,(M_fX-M_wrZ)(X-rZ),\qquad
+M_f=\overline{\texttt{Hz}}_f\cdot\texttt{dn\_u}\cdot\texttt{dm\_u}
+\ \ (\text{face volume}),
+\]
+\[
+M_w=A_w\cdot h_w\ \ (\text{W-cell volume}).
+\]
+It is $-(\text{square})$ only if $M_f=M_w$.
+\end{frame}
+
+% ================================================================ 13
+\begin{frame}{One triad, two different volumes}
+\centering
+\begin{tikzpicture}[x=2.1cm,y=1.3cm,every node/.style={font=\footnotesize}]
+  \draw[very thin,gray] (0,0) -- (1,0) -- (1,2.6) -- (0,2.6) -- cycle;
+  \draw[very thin,gray] (0,1) -- (1,1);
+  \foreach \y in {0,1,2.6} \foreach \x in {0,1} \fill (\x,\y) circle (2.7pt);
+  \node[below] at (0,-0.06) {col.\ $i{-}1$};
+  \node[below] at (1,-0.06) {col.\ $i$};
+  \node[left] at (-0.06,0) {level $k{-}1$};
+  \node[left] at (-0.06,1) {level $k$};
+  \node[left] at (-0.06,2.6) {level $k{+}1$};
+  \fill[selc,opacity=0.30] (0.12,1) rectangle (0.82,2.6);
+  \draw[selc,thick] (0.12,1) rectangle (0.82,2.6);
+  \fill[badc,opacity=0.30] (0.68,1) rectangle (1.38,2.6);
+  \draw[badc,thick] (0.68,1) rectangle (1.38,2.6);
+  \draw[selc,thin] (0.3,2.6) -- (0.05,3.15);
+  \node[selc,align=center,anchor=south] at (0.0,3.18) {face volume\\ $M_f\propto \mathrm{Hz}_k$};
+  \draw[badc,thin] (1.15,2.6) -- (1.55,3.15);
+  \node[badc,align=center,anchor=south] at (1.6,3.18) {$W$-cell volume\\ $M_w\propto\Delta z_w$};
+\end{tikzpicture}
+\vspace{2ex}
+
+the same triad is weighted by two different volumes
+\end{frame}
+
+% ================================================================ 14
+\begin{frame}{Part II --- evidence [REPRODUCED], and consequences for D5b}
+\footnotesize
+2D $x$--$z$ periodic prototype (4 columns $\times$ 4 levels, switching triads,
+slopes $\texttt{dRdx}=(-0.5,0.3,0.7,-2.0)$, boundary fix included so only the
+metric effect remains):
+\begin{itemize}
+\item Uniform $\texttt{Hz}$: $\max|VL-(VL)^{\mathsf T}|=2.2\times10^{-16}$.
+\item Stretched $\texttt{Hz}=(1,1.2,1.44,1.73)$:
+      $\max|VL-(VL)^{\mathsf T}|=6.8\times10^{-2}$ with the code's metrics;
+      $2.2\times10^{-16}$ with one shared triad volume.
+\item Nuance: definiteness survived (max eigenvalue of $\mathrm{sym}(VL)\sim10^{-16}$).
+      Per triad the operator is rank one, $-uv^{\mathsf T}$ with $u\approx v$
+      ($\theta$ = angle between them); the symmetric part has eigenvalues
+      $(u\!\cdot\!v\pm|u||v|)/2$, so $-uv^{\mathsf T}$ acquires one positive
+      eigenvalue $|u||v|(1-\cos\theta)/2\approx|u||v|\theta^2/4$ ---
+      \emph{second} order in the weight mismatch. First-order asymmetry,
+      second-order loss of definiteness. It still falsifies ``by
+      construction.''
+\item Consequence for D5b: the corner term has the same issue (four faces
+      around a corner carry different $\overline{\texttt{Hz}}_u,
+      \overline{\texttt{Hz}}_v$). The mismatch is \textbf{first order} in the
+      relative change of \texttt{Hz} between neighbouring faces/levels ---
+      from vertical stretching and from terrain --- not $O(\Delta x^2)$
+      metric variation. Not exact on BJET unless the vertical grid is
+      unstretched. Both codex and lead found this independently. Inherited
+      from the legacy kernel, not introduced in Phase 2.
+\end{itemize}
+\end{frame}
+
+% ================================================================ 15
+\begin{frame}[fragile]{Part II --- top/bottom boundary triads (both, independently)}
+\texttt{step3d\_t\_ISO\_FULLREDI.F:289--311}:
+\begin{lstlisting}[basicstyle=\scriptsize\ttfamily,columns=fullflexible,keepspaces=true,showstringspaces=false,xleftmargin=1ex]
+if (k == 0) then
+  FSC(i,j,k2)=0.
+  dTdz(i,j,k2)=idRz(i,j,1)*( t(i,j,2,ntdf,itrc)-t(i,j,1,ntdf,itrc) )
+elseif (k < N) then
+  FSC(i,j,k2)=idRz(i,j,k)*(z_r(i,j,k+1)-z_r(i,j,k))
+  dTdz(i,j,k2)=idRz(i,j,k)*( t(i,j,k+1,ntdf,itrc)-t(i,j,k,ntdf,itrc) )
+elseif (k == N) then
+  FSC(i,j,k2)=0.
+  dTdz(i,j,k2)=dTdz(i,j,k1)
+endif
+\end{lstlisting}
+\texttt{dTdz} at the bottom $W$-point is a COPY of the first interior value
+and is used by \texttt{FX} in layer 1; \texttt{FSC} at the bottom is zero
+(no-flux) --- correct --- but the transpose of the copy (a vertical flux at
+$W_1$, where the copied gradient actually lives) is never added. Same at the
+top.
+\end{frame}
+
+% ================================================================ 16
+\begin{frame}{The copied boundary gradient has no vertical partner}
+\centering
+\begin{tikzpicture}[x=2.0cm,y=1.55cm,every node/.style={font=\footnotesize}]
+  \draw[very thin,gray] (-0.15,0) -- (1.15,0);
+  \draw[very thin,gray] (-0.15,1.3) -- (1.15,1.3);
+  \draw[very thin,gray] (-0.15,2.6) -- (1.15,2.6);
+  \draw[very thin,gray] (0,-0.05) -- (0,2.65);
+  \draw[very thin,gray] (1,-0.05) -- (1,2.65);
+  \node[left] at (-0.18,0) {$W_0$ (bottom)};
+  \node[left] at (-0.18,1.3) {$W_1$};
+  \node[left] at (-0.18,2.6) {$W_2$};
+  \fill (0,0.65) circle (2.5pt); \fill (1,0.65) circle (2.5pt);
+  \fill (0,1.95) circle (2.5pt); \fill (1,1.95) circle (2.5pt);
+  \node[below] at (0,-0.30) {col.\ $i{-}1$};
+  \node[below] at (1,-0.30) {col.\ $i$};
+  \draw[selc,ultra thick] (0.5,0.65) -- (0,0);
+  \fill[selc] (0.5,0.65) circle (2.3pt);
+  \draw[selc,thin] (0.25,0.32) -- (0.85,-0.15);
+  \node[selc,align=left,anchor=west] at (0.88,-0.15) {triad: U-face\\ (layer 1) $\to W_0$};
+  \draw[unsc,dashed,thick,->] (0,1.3) .. controls (-0.5,0.65) .. (0,0);
+  \node[unsc,align=right,anchor=east] at (-0.55,0.65) {copied:\\ $dTdz(W_0){:=}dTdz(W_1)$};
+  \draw[black,thick,<->] (0.12,1.15) -- (0.12,1.45);
+  \node[align=left,anchor=west] at (0.20,1.55) {$dTdz(W_1)$};
+  \draw[badc,dashed,very thick,->] (0,1.3) -- (0,1.85);
+  \draw[badc,thin] (0.02,1.78) -- (1.05,2.05);
+  \node[badc,align=left,anchor=west] at (1.08,2.05) {vertical partner flux\\ at $W_1$, col.\ $i{-}1$:\\ never added};
+\end{tikzpicture}
+\end{frame}
+
+% ================================================================ 17
+\begin{frame}{Part II --- why that breaks definiteness at first order}
+\footnotesize
+Per triad with no FSC partner, the contribution is $-c\cdot x(x-y)$,
+$x=\texttt{dTdx}$, $y=S\cdot\texttt{dTdz}$: indefinite whenever $xy>x^2$.
+\begin{block}{Counterexample (codex, [REPRODUCED] by lead in exact rational
+arithmetic, identical digits)}
+4 periodic columns, 3 uniform layers, no $y$-dependence, unit
+metrics/thicknesses, $\texttt{idRz}=1$, $\texttt{diff3u}=1$,
+$\texttt{diff3v}=0$, $\texttt{dRdx}=(-a,a,a,-a)$ at all levels, $a=1/1000$.
+Tracer (bottom, middle, top) per column: col1 $(-401/400,\,2,\,-399/400)$;
+col2 $(-1,\,2,\,-1)$; col3 $(-399/400,\,2,\,-401/400)$; col4 $(-1,\,2,\,-1)$.
+\end{block}
+Result: $T^{\mathsf T}(-L^2)T=8.00490\times10^{-6}>0$ (switching),
+$7.99990\times10^{-6}>0$ (non-switching): \textbf{the biharmonic increases
+variance}. Adding a constant to $T$ changes nothing. Inherited from the
+legacy kernel.
+\end{frame}
+
+% ================================================================ 18
+\begin{frame}{Part II --- the fix, verified [REPRODUCED]}
+Scatter each copied-boundary triad's vertical partner into FSC at $W_1$
+(bottom) / $W_{N-1}$ (top) --- the $W$-points the copied gradient depends on;
+FSC at $W_0,W_N$ stays zero.
+\vspace{0.5ex}
+\begin{itemize}
+\item Prototype result: $\max|L-L^{\mathsf T}|=0$ exactly and max eigenvalue
+      of $L\le10^{-15}$, for $\texttt{dRdx}=\pm10^{-3}$ and for
+      $\texttt{dRdx}=(-0.5,0.3,0.7,-2.0)$, both switching and non-switching.
+\item Alternative fix: drop the boundary triads on both sides.
+\end{itemize}
+\vspace{1ex}
+\textbf{Practical note.} The \texttt{cfs}/\texttt{cfb} taper shrinks slopes
+near the surface where cells are thin, which hides this: e.g.\ a 30~m bottom
+cell with \texttt{hbbl}$<50$~m gives $\texttt{cfb}=0.6$,
+$\texttt{cfb}(2{-}\texttt{cfb})=0.84$ --- essentially no taper at the bottom.
+\end{frame}
+
+% ================================================================ 19
+\begin{frame}[fragile]{The corner flux is not masked, so it can cross into land}
+\begin{lstlisting}[basicstyle=\scriptsize\ttfamily,columns=fullflexible,keepspaces=true,showstringspaces=false,xleftmargin=1ex]
+FX(i,j)=0.5*(Hz(i,j,k)+Hz(i-1,j,k))*dn_u(i,j)*(
+&            diff3u(i,j,k)*sumX
+&           +0.5*(CX(i,j)+CX(i,j+1)) )     ! :412-414, no umask
+\end{lstlisting}
+\footnotesize
+No \texttt{umask} here; \texttt{kapC} averages four diffusivities
+(\texttt{:366--367}) so it stays positive even when this face's
+\texttt{diff3u}$=0$ (land). Masking the gradients is not enough --- the
+transpose scatter must be masked too. Wet-cell tracer is lost into land.
+\vspace{0.5ex}
+\centering
+\begin{tikzpicture}[x=1.55cm,y=1.55cm,every node/.style={font=\footnotesize}]
+  \fill[unsc,opacity=0.3] (0,0) rectangle (1,1);
+  \fill[unsc,opacity=0.3] (1,0) rectangle (2,1);
+  \fill[unsc,opacity=0.3] (0,1) rectangle (1,2);
+  \fill[badc!35,pattern=north west lines,pattern color=badc] (1,1) rectangle (2,2);
+  \draw[very thin,black] (0,0) grid[step=1] (2,2);
+  \node at (0.5,0.5) {wet};
+  \node at (1.5,0.5) {wet};
+  \node at (0.5,1.5) {wet};
+  \node[badc] at (1.7,1.25) {land};
+  \fill (1,1) circle (2.5pt);
+  \draw[badc,very thick,->] (1,1) -- (1,1.5) -- (1.3,1.8);
+  \draw[thin] (1,1) -- (-0.55,1);
+  \node[left,align=right] at (-0.6,1) {$\psi$-corner $c$};
+  \draw[thin] (1,1.65) -- (0.6,2.3);
+  \node[above,align=center] at (0.6,2.3) {$U$-face (\texttt{umask}$=0$)};
+  \draw[badc,thin] (1.3,1.8) -- (2.1,2.15);
+  \node[badc,right,align=left] at (2.15,2.15) {flux into\\ land};
+\end{tikzpicture}
+\end{frame}
+
+% ================================================================ 20
+\begin{frame}[fragile]{The widened stencil reads ghost cells nobody filled}
+\footnotesize
+\textbf{Unset corner ghost (codex; lead confirmed loop ranges).} At a true
+domain corner (\texttt{WESTERN\_EDGE} and \texttt{SOUTHERN\_EDGE} both true),
+\texttt{imin=istr}, \texttt{jmin=jstr} (\texttt{:111--130}). The west-edge
+ghost fill \texttt{do j=jmin,jmax} (\texttt{:598}) starts at \texttt{jstr},
+and the south-edge fill \texttt{do i=imin,imax} (\texttt{:622}) starts at
+\texttt{istr}: neither reaches \texttt{LapT(istr-1,jstr-1)}. The widened
+second-pass gradient \texttt{dTdx(i,j,k2)=...-LapT(i-1,j,k+1)} at $i=$\texttt{istr}
+(\texttt{:676--679}) reads it. Value = whatever the shared \texttt{A3d}
+scratch held. Only at the four physical domain corners --- see the figure,
+next frame.
+\vspace{0.8ex}
+
+\textbf{dRdx/dRde on ghost rows/columns (codex; not independently
+re-verified).} \texttt{prsgrd.F} computes \texttt{dRdx} only for
+\texttt{j=jstr,jend} (\texttt{:312}) and \texttt{dRde} only for
+\texttt{i=istr,iend} (\texttt{:428}); the new 4-point averages read them on
+the physical ghost row/column, which hold initialization values.
+\end{frame}
+
+% ================================================================ 20b
+\begin{frame}{The physical-corner ghost of LapT is read but never written}
+\centering
+\begin{tikzpicture}[x=1.9cm,y=1.9cm,every node/.style={font=\footnotesize}]
+  \draw[very thin,gray] (-0.15,-0.15) grid[step=1] (2.15,2.15);
+  \foreach \x in {1,2} \foreach \y in {1,2} \fill (\x,\y) circle (2.7pt);
+  \node[align=center] at (1.5,1.5) {interior};
+  \fill[unsc] (0,1) circle (2.7pt);
+  \fill[unsc] (0,2) circle (2.7pt);
+  \draw[goodc,ultra thick] (0,0.85) -- (0,2.18);
+  \fill[unsc] (1,0) circle (2.7pt);
+  \fill[unsc] (2,0) circle (2.7pt);
+  \draw[goodc,ultra thick] (0.85,0) -- (2.18,0);
+  \draw[badc,thick] (0,0) circle (0.15);
+  \node[badc] at (0,0) {?};
+  \draw[unsc,thin] (0,1.5) -- (-1.3,1.5);
+  \node[unsc,left,align=right] at (-1.35,1.5) {ghost column\\ $i=\mathrm{istr}{-}1$};
+  \draw[unsc,thin] (1.5,0) -- (1.5,-1.0);
+  \node[unsc,below,align=center] at (1.5,-1.05) {ghost row\\ $j=\mathrm{jstr}{-}1$};
+  \draw[badc,thin] (0,0) -- (-1.3,-1.0);
+  \node[badc,left,align=right] at (-1.35,-1.05) {$LapT(\mathrm{istr}{-}1,\mathrm{jstr}{-}1)$:\\ never written};
+\end{tikzpicture}
+\end{frame}
+
+% ================================================================ 21
+\begin{frame}{Part IV --- sigma-relative vs.\ geopotential slope (both, independently)}
+\footnotesize
+Ignoring limiting, $b_x=\texttt{dRdx}\cdot\texttt{idRz}\cdot h_w
+=\rho_\xi/\rho_z=z_\xi-S_x$, where $S_x=-\rho_x|_z/\rho_z$ is the physical
+(geopotential) neutral slope and $z_\xi$ the slope of the sigma surface. The
+triad residual $T_\xi-b_xT_z=T_x|_z+S_xT_z$ is coordinate-free: correct.
+\vspace{0.6ex}
+
+But the tensor normalization must use $S$: the along-neutral surface metric
+is $G=I+SS^{\mathsf T}$ and
+$|\nabla_nT|^2=g^{\mathsf T}G^{-1}g=\al[g_x^2+g_y^2+(S_yg_x-S_xg_y)^2]$, with
+$g$ the along-neutral derivatives and $S$ the GEOPOTENTIAL slope. The code
+puts $b$ (sigma-relative) in $\al$ and in the corner term.
+\begin{block}{Example (codex)}
+Flat isopycnals over coordinates with $z_\xi=a$: code gives horizontal
+dissipation $\propto\ka[T_x^2/(1{+}a^2)+T_y^2]$ instead of
+$\ka(T_x^2+T_y^2)$.
+\end{block}
+\end{frame}
+
+% ================================================================ 22
+\begin{frame}{The sigma-relative slope is nonzero even when isopycnals are flat}
+\centering
+\begin{tikzpicture}[x=1.0cm,y=1.0cm,every node/.style={font=\footnotesize}]
+  \fill[unsc!35] (0,-0.6) -- (0,0) -- (5,1.5) -- (5,-0.6) -- cycle;
+  \draw[black,thick] (0,0) -- (5,1.5);
+  \node[align=center] at (2.5,-0.85) {topography};
+  \draw[unsc,thick] (0,0.5) -- (5,2.0);
+  \draw[unsc,thick] (0,1.1) -- (5,2.6);
+  \draw[unsc,thick] (0,1.7) -- (5,3.2);
+  \draw[unsc,thick] (0,2.3) -- (5,3.8);
+  \draw[unsc,thick] (0,2.9) -- (5,4.4);
+  \draw[selc,thick] (0,1.4) -- (5,1.4);
+  \draw[selc,thick] (0,2.2) -- (5,2.2);
+  \draw[selc,thick] (0,3.0) -- (5,3.0);
+  \draw[thin] (4.0,2.9) -- (5.5,3.5);
+  \node[right,align=left] at (5.55,3.5) {sigma surface:\\ slope $z_\xi=a$};
+  \draw[selc,thin] (0.6,2.2) -- (-1.0,2.2);
+  \node[selc,left,align=right] at (-1.05,2.2) {isopycnal:\\ $S=0$};
+  \node[draw,fill=white,align=center] at (6.3,1.5) {$b = z_\xi - S$\\ $= a \ne 0$};
+\end{tikzpicture}
+\end{frame}
+
+% ================================================================ 22b
+\begin{frame}{Every corner flux still lies in the neutral plane}
+\footnotesize
+The previous frame's $b$ is large ($z_\xi-S$) while $S=0$: the
+sigma-relative slope the code uses is nonzero even though there is no
+physical tilt. But every flux is still in the neutral plane. Corner flux
+points along $(\eta,-\sigma)$ inside the sigma surface:
+$F=(\eta,-\sigma,z_x\eta-z_y\sigma)$; with neutral normal
+$n\propto(-(z_x{+}\sigma),-(z_y{+}\eta),1)$:
+\[
+F\cdot n=-(z_x{+}\sigma)\eta+(z_y{+}\eta)\sigma+z_x\eta-z_y\sigma=0.
+\]
+So this error is a wrong along-neutral \emph{metric}, not diapycnal leakage.
+\vspace{0.6ex}
+
+Also (codex): $\texttt{diff3u}\ne\texttt{diff3v}$ (depend on $|u|,|v|$
+separately), so the discrete tensor is never $\ka P$ with scalar $\ka$
+anyway.
+\end{frame}
+
+% ================================================================ 23
+\begin{frame}{Part V --- verified correct: the triad pairing map (both)}
+\centering
+\footnotesize
+\begin{tabular}{lccc}
+\toprule
+horizontal $\al$ & $W$ point & FSC $\al$ & selected when\\
+\midrule
+\texttt{atLL} & $(i{-}1,j,k{-}\frac12)$ & \texttt{aXRU} & $\texttt{dRdx}<0$\\
+\texttt{atLU} & $(i{-}1,j,k{+}\frac12)$ & \texttt{aXRL} & $\texttt{dRdx}>0$\\
+\texttt{atRL} & $(i,j,k{-}\frac12)$ & \texttt{aXLU} & $\texttt{dRdx}>0$\\
+\texttt{atRU} & $(i,j,k{+}\frac12)$ & \texttt{aXLL} & $\texttt{dRdx}<0$\\
+\bottomrule
+\end{tabular}
+\vspace{1ex}
+\begin{itemize}
+\item Each FSC term uses the face's own \texttt{diff3u}; weights $\tfrac12$
+      (switching) and $\tfrac14$ (non-switching).
+\item The strict \texttt{<0.} vs \texttt{else} mismatch at $\texttt{dRdx}=0$
+      is inert.
+\item The $k1$/$k2$ recursion is aligned; the interior halo width (2 points)
+      suffices --- no extra \texttt{LapT} exchange.
+\end{itemize}
+\end{frame}
+
+% ================================================================ 24
+\begin{frame}[fragile]{Part V --- STABILIZE is sound in concept (both)}
+Explicit $-A_{kz}\partial_zT$ in the pass-2 FSC (\texttt{:973,977--979}):
+\begin{lstlisting}[basicstyle=\scriptsize\ttfamily,columns=fullflexible,keepspaces=true,showstringspaces=false,xleftmargin=1ex]
+FSC(i,j,k2)=-FSC(i,j,k2)*(sumX*wgt(idx)+sumE*wgt(ide))
+&              -cff*Akz(i,j,k)*( t(i,j,k+1,ntdf,itrc)
+&                                 -t(i,j,k,ntdf,itrc))
+\end{lstlisting}
+and $+A_{kz}$ in the implicit solve
+(\texttt{FC(i,k)=2.*dt*(Akt(i,j,k,iAkt)+Akz(i,j,k))},
+\texttt{step3d\_t\_ISO\_FULLREDI.F:1173}):
+\[
+(V-dt\,Z_A)(T^{n+1}-T^n)=-dt\,QV^{-1}QT^n:
+\]
+it diffuses the \textbf{increment}, not $T$. Not a leak by itself; an
+$O(dt\cdot A_{kz})$ remainder.
+\vspace{0.6ex}
+
+But the retained factor 15 is not a derived bound for the new operator
+(codex).
+\end{frame}
+
+% ================================================================ 25
+\begin{frame}{Part V --- document overclaims, and the process lesson}
+\footnotesize
+\begin{block}{Overclaims (codex; lead agrees)}
+D8's ``unlimited slopes in $\al$ would break the square'' is false: any
+shared positive $\al_t$ keeps $\al_t(X-rZ)^2$ a square. ``Unconditional''
+dissipation is only the instantaneous tendency --- the explicit update needs
+$dt\cdot\lambda^2\le2$. ``$|K_{13}|\le\ka/2$'' does not apply to the
+implemented coefficients.
+\end{block}
+\begin{block}{Process lesson}
+The July review used the decision list D1--D8 as its checklist: it verified
+code against spec. Nobody checked the spec against units or asked how large
+each term can get. The two questions that found almost everything: ``what
+are the units?'' and ``how big can this term be?''
+\end{block}
+Division of labour: lead and codex converged independently on units, volume
+weights, boundary triads, sigma-vs-geopotential; only the lead found the
+limiter inertness; only codex found the masking and ghost bugs. Decorrelated
+reviewers find different things.
+\end{frame}
+
+% ================================================================ 26
+\begin{frame}{Part V --- summary of all findings}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{clll}
+\toprule
+\# & finding & found by & new/inherited\\
+\midrule
+1 & $\al$/corner slopes missing $h_w$ (units 1/m) & both & Phase 1, from reference\\
+2 & limiter makes exact terms inert ($\sim10^{-5}$) & lead & consequence of 1 + limiter\\
+3 & even fixed, $S\le 2\Delta z/\Delta x$ & lead & design premise\\
+4 & $K_{13}/K_{31}$ (and corner) volume weights differ & both & legacy\\
+5 & top/bottom copied-\texttt{dTdz} triads lack FSC partner & both & legacy\\
+6 & corner flux through land faces & codex & Phase 2\\
+7 & \texttt{LapT} physical-corner ghost unset & codex & Phase 1 widening\\
+8 & \texttt{dRdx}/\texttt{dRde} physical ghost rows & codex (not re-verified) & Phase 1 widening\\
+9 & $\al$ uses sigma-relative slope & both & design\\
+10 & overclaims (D8, unconditional, $\ka P$, factor 15) & codex & document\\
+\bottomrule
+\end{tabular}
+\end{frame}
+
+% ================================================================ 27
+\begin{frame}{Part VI --- what the limiter controls}
+$r=|\Delta\rho_x|/\Delta\rho_z=S\cdot\Delta x/\Delta z$: the number of cells
+an isopycnal crosses vertically per cell horizontally.
+\texttt{dRx\_max/dRz} IS $r$; \texttt{ALPHA\_MAX}$=2$ means ``at most two
+cells up or down per cell across.''
+\vspace{1ex}
+\begin{block}{Key point}
+Exact Redi fixes large $S$; the limiter handles large $r$. In ROMS
+$\Delta x/\Delta z\sim10$--$100$, so $r\gg1$ while $S\ll1$, where
+$\al\approx1$ and exact $=$ linear.
+\end{block}
+\end{frame}
+
+% ================================================================ 28
+\begin{frame}{ROMS lives at large $r$, small $S$ --- the limiter's regime, not exact Redi's}
+\centering
+\begin{tikzpicture}[x=1.15cm,y=0.75cm,every node/.style={font=\footnotesize}]
+  % axes in log10 coords: x = log10(S) in [-3,1], y = log10(r) in [-2,3]
+  \fill[badc,opacity=0.12] (-3,0.301) rectangle (1,3);
+  \fill[selc,opacity=0.12] (-0.523,-2) rectangle (1,3);
+  \draw[->] (-3,-2) -- (1.3,-2) node[right]{$\log_{10}S$};
+  \draw[->] (-3,-2) -- (-3,3.3) node[above]{$\log_{10}r$};
+  \foreach \x in {-3,-2,-1,0,1}
+    \draw (\x,-2.05) -- (\x,-1.95) node[below] at (\x,-2.2) {$10^{\x}$};
+  \foreach \y in {-2,-1,0,1,2,3}
+    \draw (-3.05,\y) -- (-2.95,\y) node[left] at (-3.2,\y) {$10^{\y}$};
+  \draw[black,thick] (-3,-2) -- (1,2) node[pos=0.42,sloped,below]{$\Delta x/\Delta z=10$};
+  \draw[black,thick] (-3,-1.523) -- (1,2.477) node[pos=0.13,sloped,above]{$30$};
+  \draw[black,thick] (-3,-1) -- (1,3) node[pos=0.13,sloped,above]{$100$};
+  \node[badc,anchor=west] at (-2.9,2.65) {$r>2$: limiter clips};
+  \node[selc,align=center] at (0.24,-1.0) {$S>0.3$:\\ exact $\neq$ linear};
+\end{tikzpicture}
+
+ROMS: $r{>}2$ is crossed at $S{=}2\Delta z/\Delta x$, far below $S{\approx}0.3$.
+\end{frame}
+
+% ================================================================ 29
+\begin{frame}{Part VI --- role (a): stiffness}
+One rotated-Laplacian pass acting on an along-isopycnal grid mode: symbol
+$\approx\ka(k+Sm)^2$ with $k=\pi/\Delta x$, $m=\pi/\Delta z$, i.e.\
+$\approx\ka\pi^2(1+r)^2/\Delta x^2$. The biharmonic squares it, so the
+explicit time-step limit shrinks by $\approx(1+r)^4$ relative to horizontal
+biharmonic: $r=2\to81\times$, $r=10\to14{,}641\times$.
+\vspace{0.8ex}
+
+The exact tensor does not help: at $S\ll1$ its vertical coefficient is
+$\ka S^2$ as before. \texttt{STABILIZE}'s $A_{kz}\propto B\,S^2(1/\Delta x^2+
+S^2/\Delta z^2)$, growing like $r^4$; its $O(dt\cdot A_{kz})$ remainder grows
+with it.
+\end{frame}
+
+% ================================================================ 30
+\begin{frame}{The biharmonic stiffens by $(1{+}r)^4$, not by the physical slope}
+\centering
+\begin{tikzpicture}[x=1.0cm,y=0.85cm,every node/.style={font=\footnotesize}]
+  \draw[->] (0,0) -- (10.5,0) node[right]{$r$};
+  \draw[->] (0,0) -- (0,4.8) node[above]{$\log_{10}(1{+}r)^4$};
+  \draw[black,thick,domain=0:10,samples=60] plot (\x,{log10((1+\x)^4)});
+  \draw[goodc,thick,dashed] (0,0) -- (10,0);
+  \node[goodc] at (6.3,0.35) {nonlocal stencil (Part VII)};
+  \draw[unsc,dashed] (2,0) -- (2,{log10(81)});
+  \node at (2,-0.35) {$r{=}2$};
+  \node at (2.3,{log10(81)+0.3}) {$81$};
+  \draw[unsc,dashed] (10,0) -- (10,{log10(14641)});
+  \node at (9.4,-0.35) {$r{=}10$};
+  \node at (8.6,{log10(14641)+0.25}) {$14{,}641$};
+\end{tikzpicture}
+\end{frame}
+
+% ================================================================ 31
+\begin{frame}{Representability: the isopycnal lands far from where the triad looks}
+\begin{columns}[T]
+\column{0.36\textwidth}
+\footnotesize
+The triad forms $T_x+ST_z$ from the neighbouring column and a vertical
+gradient half a cell away: extrapolating the profile over a distance
+$r\Delta z$ to find where the isopycnal lands. Error $\sim(r\Delta z)^2T_{zz}$.
+\vspace{0.4ex}
+
+For $r\lesssim1$--$2$ the isopycnal enters an adjacent cell and the stencil
+is consistent; for $r\gg1$ it lands many cells away, and wherever the
+profile curves the operator creates its own diapycnal flux. Removing the
+limiter trades clipping leakage for truncation leakage. Geometric; no
+tensor fixes it.
+\column{0.60\textwidth}
+\centering
+\begin{tikzpicture}[x=0.72cm,y=0.72cm,every node/.style={font=\footnotesize}]
+  \foreach \y in {0,...,7} \fill (0,\y) circle(2.2pt);
+  \foreach \y in {0,...,7} \fill (3,\y) circle(2.2pt);
+  \node[below] at (0,-0.5) {col.\ $i$};
+  \node[below] at (3,-0.5) {col.\ $i{+}1$};
+  \draw[selc,thick,->] (0,3) -- (3,7);
+  \node[selc,above] at (1.9,5.7) {isopycnal};
+  \draw[unsc,thick] (-0.35,2.75) -- (0.35,3.25);
+  \node[unsc,left,align=right] at (-0.45,3.0) {triad\\ reach};
+  \draw[badc,<->] (3.5,3) -- (3.5,7);
+  \node[badc,right,align=left] at (3.6,5) {$r\Delta z$\\ $\approx4$ cells};
+\end{tikzpicture}
+\end{columns}
+\end{frame}
+
+% ================================================================ 32
+\begin{frame}[fragile]{Part VI --- role (c): the coefficient is only meaningful horizontally}
+$B\sim|u|\Delta x^3$ is sized to damp horizontal grid-scale noise from the
+centred advection. Rotated toward vertical, it acts on $\Delta z$-scale
+structure and damps it $\sim(\Delta x/\Delta z)^4$ faster than intended.
+Hence ``$S\to\infty$ gives bounded vertical diffusion $\ka$'' (fine for a
+Laplacian with physical $\ka$) is misleading for this biharmonic. In the
+mixed layer (near-vertical isopycnals) this operator should not follow the
+isopycnals.
+\begin{lstlisting}[basicstyle=\scriptsize\ttfamily,columns=fullflexible,keepspaces=true,showstringspaces=false,xleftmargin=1ex]
+cfs=min(1., (z_w(i,j,N)-z_w(i,j,k))/max(50.,hbls(i,j)))  ! :718-21
+cfb=min(1., (z_w(i,j,k)-z_w(i,j,0))/max(50.,hbbl(i,j)))  ! :723-27
+\end{lstlisting}
+Standard boundary-layer tapering. Second regulator: \texttt{dRz} includes
+$(\rho_0/g)f^2\Delta z$, a floor $N^2\ge f^2$, so $S\le M^2/f^2$ in weak
+stratification.
+\end{frame}
+
+% ================================================================ 33
+\begin{frame}{Steep topography drives $rx1$ past 2 even where isopycnals are flat}
+\begin{columns}[T]
+\column{0.34\textwidth}
+\footnotesize
+When it clips, the diffusion surface lies between the isopycnal and the
+sigma surface $\to$ diapycnal leakage. Over sloping topography with flat
+isopycnals, $\Delta\rho_x/\Delta\rho_z=\Delta z_x/\Delta z$, essentially the
+Haney hydrostatic-consistency number $rx1$.
+\vspace{0.5ex}
+
+The limiter clips wherever $rx1>2$ --- continental slopes and seamount
+flanks, where realistic grids commonly carry $rx1$ of several. That is the
+very problem rotated diffusion was introduced to fix (Marchesiello, Debreu
+\& Couvelard 2009). BJET has a flat bottom, so it is a weak test.
+\column{0.62\textwidth}
+\centering
+\begin{tikzpicture}[x=0.78cm,y=0.78cm,every node/.style={font=\footnotesize}]
+  \fill[unsc!35] (0,-0.6) -- (0,0) -- (2.5,0.3) -- (3.5,2.3)
+                 -- (6,2.6) -- (6,-0.6) -- cycle;
+  \draw[black,thick] (0,0) -- (2.5,0.3) -- (3.5,2.3) -- (6,2.6);
+  \draw[unsc,thick] (0,0.4) -- (2.5,0.7) -- (3.5,2.7) -- (6,3.0);
+  \draw[unsc,thick] (0,0.9) -- (2.5,1.2) -- (3.5,3.2) -- (6,3.5);
+  \draw[unsc,thick] (0,1.4) -- (2.5,1.7) -- (3.5,3.7) -- (6,4.0);
+  \draw[unsc,thick] (0,1.9) -- (2.5,2.2) -- (3.5,4.2) -- (6,4.5);
+  \draw[selc,thick] (0,1.2) -- (6,1.2);
+  \draw[selc,thick] (0,2.0) -- (6,2.0);
+  \node[align=center] at (1.1,-0.95) {sigma levels (gray)\\ isopycnals (blue)};
+  \draw[badc,thick] (2.4,0.55) rectangle (3.6,3.35);
+  \draw[badc,thin] (3.6,3.35) -- (4.3,4.55);
+  \node[badc,anchor=west,align=left] at (4.45,4.95) {$rx1>2$: limiter clips\\
+        $\to$ sigma diffusion\\ across flat isopycnals};
+\end{tikzpicture}
+\end{columns}
+\end{frame}
+
+% ================================================================ 34
+\begin{frame}{Local triads face a choice between two kinds of leakage}
+\centering
+\begin{tikzpicture}[
+  every node/.style={font=\footnotesize,align=center},
+  box/.style={draw,rounded corners,minimum width=2.7cm,minimum height=0.8cm}]
+  \node[box] (a) at (0,3) {local triads};
+  \node[box] (b) at (-3.2,1.5) {keep limiter};
+  \node[box] (c) at (3.2,1.5) {drop limiter};
+  \node[box,badc] (d) at (-3.2,0) {clips to sigma\\diffusion: leakage};
+  \node[box,badc] (e) at (3.2,0) {truncation leakage\\$\sim(r\Delta z)^2T_{zz}$\\$+(1{+}r)^4$ stiffness};
+  \node[box] (f) at (0,-1.6) {exact Redi everywhere is\\unreachable with a local stencil};
+  \node[box,goodc] (g) at (0,-3.1) {nonlocal neutral stencil};
+  \draw[->] (a)--(b); \draw[->] (a)--(c);
+  \draw[->] (b)--(d); \draw[->] (c)--(e);
+  \draw[->] (d)--(f); \draw[->] (e)--(f);
+  \draw[->] (f)--(g);
+\end{tikzpicture}
+\end{frame}
+
+% ================================================================ 35
+\begin{frame}{The nonlocal stencil interpolates onto the neutral path}
+\footnotesize
+Exchange flux directly between points on the same neutral surface in
+adjacent columns; the landing value is interpolated vertically. Uniform-slope
+2D form ($\Delta s=\Delta x\sqrt{1+S^2}$):
+\[
+LT(i,z)=\frac{\ka}{\Delta s^2}\Big[T(i{+}1,z{+}S\Delta x)-2T(i,z)
++T(i{-}1,z{-}S\Delta x)\Big].
+\]
+\begin{columns}[T]
+\column{0.34\textwidth}
+\footnotesize
+The landing point $z+S\Delta x$ in column $i{+}1$ is not a grid point;
+$T(i{+}1,z{+}S\Delta x)$ is interpolated from the two bracketing levels
+$k,k{+}1$ with weights $c_1,c_2$ (right).
+\column{0.62\textwidth}
+\centering
+\begin{tikzpicture}[x=0.85cm,y=0.85cm,every node/.style={font=\footnotesize}]
+  \foreach \y in {0,...,6} \fill (0,\y) circle(2.2pt);
+  \foreach \y in {0,...,6} \fill (3,\y) circle(2.2pt);
+  \node[below] at (0,-0.5) {col.\ $i$};
+  \node[below] at (3,-0.5) {col.\ $i{+}1$};
+  \fill[selc] (0,3) circle(3pt);
+  \node[selc,left] at (-0.15,3) {$T(i,z)$};
+  \draw[selc,thick,->] (0,3) -- (3,4.4);
+  \node[selc,above] at (1.4,4.0) {$\Delta s$};
+  \fill[badc] (3,4) circle(2.7pt);
+  \node[badc,right] at (3.2,4) {level $k$: weight $c_1$};
+  \fill[badc] (3,5) circle(2.7pt);
+  \node[badc,right] at (3.2,5) {level $k{+}1$: weight $c_2$};
+  \fill[black] (3,4.4) circle(2.7pt);
+  \draw[thin] (3,4.4) -- (2.3,3.65);
+  \node[left] at (2.25,3.62) {landing pt.};
+\end{tikzpicture}
+\end{columns}
+\end{frame}
+
+% ================================================================ 36
+\begin{frame}{Part VII --- why it removes all three limiter roles}
+\begin{itemize}
+\item[(a)] Symbol $-(4\ka/\Delta s^2)\sin^2((k+Sm)\Delta x/2)$, bounded by
+      $4\ka/\Delta x^2$ for every $r$ and every vertical wavenumber $m$: no
+      $K_{33}\partial_{zz}$ inside a column, no \texttt{STABILIZE} needed.
+\item[(b)] The path lands where the surface actually goes; the only
+      approximation is interpolation over at most one $\Delta z$.
+\item[(c)] The operator acts on differences at scale $\Delta s\ge\Delta x$.
+\end{itemize}
+\end{frame}
+
+% ================================================================ 37
+\begin{frame}{Part VII --- exact Redi falls out of the arc length}
+2D derivation: $dT/ds=(T_x+ST_z)/\sqrt{1+S^2}$; flux $\ka\,dT/ds$ along the
+unit tangent $(1,S)/\sqrt{1+S^2}$ gives
+\[
+F=\ka\al(T_x+ST_z)(1,S)=K_{\text{exact}}\nabla T.
+\]
+Discretely $F_x=\ka\al(T_B-T_A)/\Delta x$. $\al$ is the path metric --- it
+cannot be dimensionally wrong --- and $S=(z_B-z_A)/\Delta x$ is the
+geopotential slope, which also fixes Part IV.
+\end{frame}
+
+% ================================================================ 38
+\begin{frame}{Part VII --- 3D, and prior art}
+\footnotesize
+Along-neutral derivatives $g_x,g_y$ from nonlocal paths across U- and
+V-faces; the functional $\al[g_x^2+g_y^2+(S_yg_x-S_xg_y)^2]$ with $S$ from
+the paths; the third square lives at corners as in D5.
+\vspace{0.5ex}
+\begin{block}{Symmetry by construction, done right}
+Write the discrete functional
+$\Phi=\sum_pw_p\big(T_a-\sum_jc_{pj}T_{b_j}\big)^2$ with ONE volume weight
+$w_p$ per pair and scatter fluxes with the transposed interpolation weights;
+then $L=-V^{-1}\partial\Phi/\partial T$ is symmetric NSD in the $V$ inner
+product. The lessons of Part II (shared volumes; boundary partners) are
+designed in.
+\end{block}
+\vspace{0.5ex}
+\textbf{Prior art.} Shao, Adcroft, Hallberg \& Griffies (2020), ``A
+general-coordinate, nonlocal neutral diffusion operator,'' JAMES 12(12),
+doi:10.1029/2019MS001992 --- MOM6: polynomial vertical reconstructions,
+horizontally local but vertically nonlocal stencil, fluxes on a superset
+grid in neutral-density space; Laplacian. Marques et al.\ (2023, JAMES) on
+eddy diffusion in the surface boundary layer with general vertical
+coordinates --- relevant to outcropping. \emph{Bibliographic details
+verified; papers not yet read in depth.}
+\end{frame}
+
+% ================================================================ 39
+\begin{frame}{Part VII --- the hard parts}
+\footnotesize
+\begin{itemize}
+\item Neutral search in sigma with a nonlinear EOS (neutral, not in-situ,
+      density matching; local $\al,\beta$ at midpoints).
+\item Outcropping and bottom-intersecting paths (zero flux vs.\ documented
+      blend --- a physics decision).
+\item The biharmonic second pass reuses the same paths ($L$ is linear, fine,
+      but symmetry must be designed in).
+\item Cost: one vertical search per face per level per pass.
+\item MPI: adjacent column only, so the existing 2-point halo suffices.
+\item Interplay with the centred advection: only the along-neutral part of
+      its dispersive noise is damped (as today), to be confirmed.
+\end{itemize}
+\end{frame}
+
+% ================================================================ 40
+\begin{frame}{Part VII --- plan and gates}
+\begin{enumerate}
+\item Record the decision in \texttt{Isoneutral\_Redi.md}.
+\item 2D $x$--$z$ Python prototype in sigma coordinates, gate written first:
+      $VL$ symmetric to roundoff and $T^{\mathsf T}(-L^2)T\le0$ on random
+      $T$; largest eigenvalue independent of $r$ (sweep $r=0.5\ldots20$);
+      zero tendency for $T=f(\rho)$; side-by-side with local triads at
+      $r=0.5,2,10$; sloping bottom with flat isopycnals: diapycnal flux zero
+      for nonlocal, nonzero for clipped triads.
+\item Literature pass in parallel.
+\item 3D with corner term, then Fortran.
+\end{enumerate}
+\end{frame}
+
+% ================================================================ 41
+\begin{frame}{Part VII --- open decisions (for the reader to make)}
+\begin{itemize}
+\item Outcrop/bottom rule.
+\item Whether a local-triad fallback is kept anywhere.
+\item How $\ka$ ($B\sim|u|\Delta x^3$) is defined along paths.
+\item Harmonic vs.\ biharmonic for the rotated part.
+\end{itemize}
+\end{frame}
+
+% ================================================================ 42
+\begin{frame}{Closing summary}
+\begin{itemize}
+\item Units: the new $\al$ coefficients are dimensionally wrong, and the
+      limiter makes the error numerically invisible ($\sim10^{-5}$).
+\item Symmetry is not by construction: two concrete asymmetries (volume
+      weights, boundary triads) are verified and fixed in prototype.
+\item The limiter, not the tensor, is the lever: it caps the applied slope
+      far below where exact and linear Redi differ.
+\item Exact Redi fixes large $S$; the limiter exists for large $r$ --- a
+      different, geometric problem exact Redi does not touch.
+\item A nonlocal neutral stencil is the route to exact Redi everywhere: it
+      removes stiffness, representability error, and sigma-diffusion
+      leakage together, at the cost of a vertical search and a
+      from-scratch symmetry proof.
+\end{itemize}
+\end{frame}
+
+\end{document}
