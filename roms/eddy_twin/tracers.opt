@@ -1,0 +1,26 @@
+! Tracer configuration for realistic eddy-resolving shelf-slope twin
+      interp_t = 0
+
+      wrt_t     (itemp)=.True.;    wrt_t_avg(itemp) =.False.
+      wrt_t_dia (itemp)=.False.
+
+#ifdef SALINITY
+      wrt_t     (isalt)=.True.;    wrt_t_avg(isalt) =.False.
+      wrt_t_dia (isalt)=.False.
+#endif
+
+! Passive tracer 3: neutral water-mass tag p_iso (pure f(rho) in pycnocline)
+      itot = itot + 1
+      wrt_t  (itot)=.True.;        wrt_t_avg(itot)=.False.
+      wrt_t_dia(itot)=.False.
+      t_vname(itot)='p_iso';       t_units  (itot)='1'
+      t_tname(itot)='p_iso_time';  t_ana_frc(itot)=1
+      t_lname(itot)='pycnocline isopycnal water-mass tag'
+
+! Passive tracer 4: along-isopycnal dye front p_sp
+      itot = itot + 1
+      wrt_t  (itot)=.True.;        wrt_t_avg(itot)=.False.
+      wrt_t_dia(itot)=.False.
+      t_vname(itot)='p_sp';        t_units  (itot)='1'
+      t_tname(itot)='p_sp_time';   t_ana_frc(itot)=1
+      t_lname(itot)='along-isopycnal spice dye front'

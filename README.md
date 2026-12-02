@@ -18,6 +18,9 @@ Unlike local switching-triad schemes—which lose stability or clip heavily once
 3. **Full Technical Reference & Derivations (44 pages, 13 figures):**
    - [`notes/nonlocal_redi_review.pdf`](notes/nonlocal_redi_review.pdf) ([`.tex`](notes/nonlocal_redi_review.tex)) and [`notes/math_supplement.md`](notes/math_supplement.md)
    - Complete derivation of merged-node harmonic trapezoid weights, the receiving-capped end term (`v4`), density-tie continuity, the stratification-driven mixed-layer blend (`N1a`), calibrated along-sigma rules (`bilinear`, `half`, `max`), and known mathematical limits.
+4. **UCLA-ROMS Fortran Kernel Walkthrough & 3D Model Results (GitHub-native Markdown + Figures):**
+   - [**`roms/CODE_WALKTHROUGH.md`**](roms/CODE_WALKTHROUGH.md)
+   - Pedagogical line-by-line walkthrough of [`roms/src/redi_nonlocal_mod.F`](roms/src/redi_nonlocal_mod.F) and [`roms/src/step3d_t_NONLOCAL.F`](roms/src/step3d_t_NONLOCAL.F), showing how nonlocal neutral paths bypass legacy C-grid `1/rho_z` inversions, slope clipping, and 4-point `1/(1+S^2)` averaging—followed by 4 figures from the 10-day `128x96x60` UCLA-ROMS shelf-slope eddy twins.
 
 ---
 
@@ -47,7 +50,14 @@ Unlike local switching-triad schemes—which lose stability or clip heavily once
 │   ├── primer_bridge.tex
 │   ├── redi_reassessment.{tex,pdf}
 │   └── figs_redi_nonlocal/
-└── roms/                     # Placeholder for UCLA-ROMS Fortran kernel & 3D twin cases (coming next)
+└── roms/                     # UCLA-ROMS O(N) Fortran kernel, walkthrough, oracle & 3D twins
+    ├── CODE_WALKTHROUGH.md   # Pedagogical walkthrough + 4 inline geometry/results figures
+    ├── src/                  # redi_nonlocal_mod.F, step3d_t_NONLOCAL.F, step3d_t_ISO.diff
+    ├── figs/                 # Walkthrough PNG figures + make_walkthrough_figs.py
+    ├── fortran_oracle/       # 3D SPLIT_EOS Fortran-vs-Python oracle & 600-case O(N) benchmark
+    ├── twin_case/            # Steep-seamount active-tracer twins (C1-C3) + JSON results
+    ├── mpi_tile_test/        # Multi-rank MPI tile-invariance tests (1x1/2x2/4x2) + JSON
+    └── eddy_twin/            # 10-day 32-rank 128x96x60 shelf-slope eddy twins + JSON
 ```
 
 ---
@@ -92,6 +102,10 @@ python notes/make_figs.py
 
 ---
 
-## Upcoming (`roms/`)
+## UCLA-ROMS Fortran Kernel & 3D Model Validation (`roms/`)
 
-The Fortran `O(N)` kernel (`REDI_NONLOCAL` for UCLA-ROMS), 3D Fortran-vs-Python oracle (`<= 6.4e-16`), multi-rank MPI tile-invariance tests, and 10-day eddy-resolving shelf-slope jet twins will be added under `roms/` in a follow-up commit.
+See [**`roms/CODE_WALKTHROUGH.md`**](roms/CODE_WALKTHROUGH.md) for the full pedagogical code walkthrough and figures:
+- **3D Fortran-vs-Python Oracle:** `python roms/fortran_oracle/verify_fortran_oracle.py` — 6/6 thermobaric `SPLIT_EOS` checks pass to **`1.6e-16`–`5.1e-16`**.
+- **Exact `O(N)` Search:** 600/600 adversarial cases match `O(N^2)` to **`0.0000E+00`** (`-fp-model precise`); `2.12x` speedup at `N = 64`, `3.10x` at `N = 100`.
+- **SLURM Multi-Rank MPI Tile Invariance:** `temp`, `salt`, `zeta` bit-exact **`0.00e+00`** across `1x1/2x2/4x2` masked-island and `2x1/2x2/4x2` `EW_PERIODIC` decompositions.
+- **10-Day Eddy-Resolving Shelf-Slope Twins (`128x96x60`, 32 ranks, `rx1 = 3.79`):** `nl_half_sf` runs at **`1.17x`** `legacy_iso` (`302.1 s` vs `257.2 s`), cuts pycnocline `p_iso` variance loss **35% vs `UP3`** and **17% vs `legacy_iso`**, and cuts surface-outcrop `T` overshoot **3.2x** vs zero-flux (`0.191 °C` vs `0.608 °C`).

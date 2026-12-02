@@ -1,0 +1,8 @@
+--- a/src/step3d_t_ISO.F
++++ b/src/step3d_t_ISO.F
+@@ -1,5 +1,5 @@
+ #include "cppdefs.opt"
+-#ifndef REDI_EXACT
++#if !defined REDI_EXACT && !defined REDI_NONLOCAL
+ #ifdef ADV_ISONEUTRAL
+ #ifdef SOLVE3D
